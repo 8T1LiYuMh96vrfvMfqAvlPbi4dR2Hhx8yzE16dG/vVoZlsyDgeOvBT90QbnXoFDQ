@@ -1,11 +1,14 @@
 -- UI
 
-local Repo = "https://github.com/8T1LiYuMh96vrfvMfqAvlPbi4dR2Hhx8yzE16dG/vVoZlsyDgeOvBT90QbnXoFDQ/blob/main/Build/"
-local Setup = assert(loadstring(game:HttpGet(Repo .. "Manager")))();
+local Setup = assert(loadstring(game:HttpGet("https://raw.githubusercontent.com/8T1LiYuMh96vrfvMfqAvlPbi4dR2Hhx8yzE16dG/vVoZlsyDgeOvBT90QbnXoFDQ/main/Build/Manager")))();
 
-local InputService = Setup:InputRecorder();
+local InputService = Setup:Input();
 local FileService = Setup:File();
-local services = Setup:Basics();
+
+local UserInputService = game:GetService("UserInputService");
+local TweenService = game:GetService("TweenService");
+local RunService = game:GetService("RunService");
+local Mouse = game:GetService("Players").LocalPlayer:GetMouse();
 
 local RGB = Color3.fromRGB;
 local Library = {
@@ -275,10 +278,20 @@ local Library = {
     },
 };
 
-Library.Themes.Custom = table.clone(Library.Themes.Default);
-
-do -- Hidden
-    -- Save / Load
+local style_element;
+local closed = false;
+local connections = {};
+local function motion(obj, info, props)
+    if Library.reduced_motion then
+        for key, value in pairs(props) do obj[key] = value; end;
+        return;
+    end;
+    local tween = TweenService:Create(obj, info, props);
+    tween:Play();
+    return tween;
+end;
+local listen, bind, track;
+do
 
     function Library:Save()
         local Paths = Library.Paths;
@@ -353,98 +366,108 @@ do -- Hidden
 
     function Library:SaveExternal(file, data)
         if not file then return nil, "Missing file name"; end;
-        FileService:CreateFolder(Library.Paths.Folder .. "/External");
-        return FileService:WriteJSON(external_path(file), data);
+        local ok, err = pcall(function()
+            FileService:CreateFolder(Library.Paths.Folder);
+            FileService:CreateFolder(Library.Paths.Folder .. "/External");
+            FileService:Write(external_path(file), game:GetService("HttpService"):JSONEncode(data));
+        end);
+        if not ok then return nil, tostring(err); end;
+        return true;
     end;
 
     function Library:LoadExternal(file)
         if not file then return nil, "Missing file name"; end;
-        return FileService:ReadJSON(external_path(file));
+        local ok, value = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(FileService:Read(external_path(file)));
+        end);
+        if not ok then return nil, tostring(value); end;
+        return value;
     end;
 
-    -- Colors
-    local active_theme = "Default";
-
-    local function apply_style(obj, entry, duration)
-        local palette = Library.Themes[active_theme];
-        if not palette or not obj.Parent then return; end;
-
-        local changes = {};
-        for prop, key in pairs(entry.Properties) do
-            local value = palette[key] or Library[key];
-            if value ~= nil and entry.last[prop] ~= value then
-                entry.last[prop] = value;
-                if duration and typeof(value) == "Color3" then
-                    changes[prop] = value;
-                else
-                    obj[prop] = value;
-                end;
-            end;
-        end;
-
-        if next(changes) then
-            local seconds = type(duration) == "number" and duration or .05;
-            TweenService:Create(obj, TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), changes):Play();
-        end;
+track = function(connection)
+    if connection then
+        connections[connection] = true;
     end;
+    return connection;
+end;
 
-    function Library:RefreshTheme(instant)
-        for obj, entry in pairs(self.Cache) do
-            if obj.Parent then
-                apply_style(obj, entry, not instant);
+listen = function(signal, callback)
+    return track(signal:Connect(callback));
+end;
+
+bind = function(key, ...)
+    if typeof(key) == "EnumItem" then key = key.Name; end;
+    return track(InputService:Bind(key, ...));
+end;
+
+Library.Themes.Custom = table.clone(Library.Themes.Default);
+local active_theme = Library.Theme;
+Library.Theme = nil;
+local function apply_style(obj, entry, duration)
+    local palette = Library.Themes[active_theme];
+    local changes = {};
+    for prop, key in pairs(entry.Properties) do
+        local value = palette[key] or Library[key];
+        if value ~= nil and entry.last[prop] ~= value then
+            entry.last[prop] = value;
+            if duration and not Library.reduced_motion and typeof(value) == "Color3" then
+                changes[prop] = value;
             else
-                self:Unregister(obj);
+                obj[prop] = value;
             end;
         end;
     end;
+    if next(changes) then
+        local seconds = type(duration) == "number" and duration or .16;
+        TweenService:Create(obj, TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), changes):Play();
+    end;
+end;
 
-    setmetatable(Library, {
-        __index = function(_, key)
-            if key == "Theme" then return active_theme; end;
-        end,
+function Library:RefreshTheme(instant)
+    if closed then return; end;
+    for obj, entry in pairs(self.Cache) do
+        apply_style(obj, entry, not instant);
+    end;
+end;
 
-        __newindex = function(self, key, value)
-            if key ~= "Theme" then
-                rawset(self, key, value);
-                return;
-            end;
-
-            if value == "Christmas" then value = "Christmas 2026"; end;
-            if not self.Themes[value] then return; end;
-
+setmetatable(Library, {
+    __index = function(_, key)
+        if key == "Theme" then return active_theme; end;
+    end,
+    __newindex = function(self, key, value)
+        if key ~= "Theme" then
+            rawset(self, key, value);
+        elseif self.Themes[value] then
             active_theme = value;
             self:RefreshTheme(value == "Custom");
-        end,
-    });
-
-    function Library:Register(obj, properties, tween)
-        if not obj or not properties then return; end;
-
-        local entry = self.Cache[obj];
-        if not entry then
-            entry = { Instance = obj, Properties = {}, last = {} };
-            self.Cache[obj] = entry;
-            entry.cleanup = obj.Destroying:Connect(function()
-                self:Unregister(obj);
-            end);
         end;
+    end,
+});
 
-        for prop, key in pairs(properties) do
-            entry.Properties[prop] = key;
-        end;
-
-        apply_style(obj, entry, tween);
+function Library:Register(obj, properties, tween)
+    if closed or not obj or not properties then return; end;
+    local entry = self.Cache[obj];
+    if not entry then
+        entry = { Instance = obj, Properties = {}, last = {} };
+        self.Cache[obj] = entry;
+        entry.cleanup = obj.Destroying:Connect(function()
+            self:Unregister(obj);
+        end);
     end;
+    for prop, key in pairs(properties) do
+        entry.Properties[prop] = key;
+    end;
+    apply_style(obj, entry, tween);
+end;
 
-    function Library:Unregister(obj)
-        local entry = self.Cache[obj];
-        if not entry then return; end;
-
-        if entry.cleanup then entry.cleanup:Disconnect(); end;
+function Library:Unregister(obj)
+    local entry = self.Cache[obj];
+    if entry then
+        entry.cleanup:Disconnect();
         self.Cache[obj] = nil;
     end;
+end;
 
-    -- Creation
     function Library:MakeDraggable(v1, v2)
         if not v1 then return; end;
         local dragging;
@@ -466,9 +489,12 @@ do -- Hidden
                 dragStart = input.Position;
                 startPos = v2.Position;
 
-                input.Changed:Connect(function()
+                local ended;
+                ended = listen(input.Changed, function()
                     if input.UserInputState == Enum.UserInputState.End then
                         dragging = false;
+                        ended:Disconnect();
+                        connections[ended] = nil;
                     end;
                 end);
             end;
@@ -480,7 +506,7 @@ do -- Hidden
             end;
         end);
 
-        UserInputService.InputChanged:Connect(function(input)
+        listen(UserInputService.InputChanged, function(input)
             if input == dragInput and dragging then
                 Update(input);
             end;
@@ -506,6 +532,7 @@ do -- Hidden
             Library:Register(_Instance, Reg);
         end;
 
+        if style_element then style_element(Class, Properties, Reg, _Instance); end;
         return _Instance;
     end;
 
@@ -549,7 +576,7 @@ do -- Hidden
             PaddingLeft = UDim.new(0, Pixels),
             PaddingRight = UDim.new(0, Pixels),
             PaddingTop = UDim.new(0, Pixels)
-        })
+        });
 
         return UIPadding;
     end;
@@ -560,7 +587,7 @@ do -- Hidden
         local UICorner = Library.Create("UICorner", {
             Parent = Obj,
             CornerRadius = UDim.new(0, Pixels or 6),
-        })
+        });
 
         return UICorner;
     end;
@@ -627,7 +654,558 @@ local function Build(func, ...)
     return newFunc;
 end;
 
-local SubFunctions; SubFunctions = {
+local text_service = game:GetService("TextService");
+local function lines_height(text, pixels, width)
+    if not text or text == "" then return 0; end;
+    local bounds = text_service:GetTextSize(text, pixels, Enum.Font.GothamMedium, Vector2.new(math.max(18, width - 5), 10000));
+    return math.max(pixels + 5, math.ceil(bounds.Y * 1.12) + 2);
+end;
+
+local function readable_row(row, title, description, reserve, bottom, compact)
+    local pixels = compact and 14 or 16;
+    local sub_size = compact and 13 or 14;
+    local function prepare(label, size)
+        if not label then return; end;
+        local padding = label:FindFirstChildOfClass("UIPadding");
+        if padding then padding:Destroy(); end;
+        label.AnchorPoint = Vector2.new(0, 0);
+        label.TextScaled = false;
+        label.TextSize = size;
+        label.TextWrapped = true;
+        label.TextTruncate = Enum.TextTruncate.None;
+        label.TextYAlignment = Enum.TextYAlignment.Center;
+    end;
+    prepare(title, pixels);
+    prepare(description, sub_size);
+    local previous;
+    local function fit()
+        local w = row.AbsoluteSize.X;
+        if w < 1 then return; end;
+        local key = tostring(w) .. "|" .. title.Text .. "|" .. (description and description.Text or "");
+        if key == previous then return; end;
+        previous = key;
+        local h = lines_height(title.Text, pixels, w - reserve - 4);
+        local sub = description and lines_height(description.Text, sub_size, w - 4) or 0;
+        local top = math.max(h, compact and 24 or 30);
+        title.Position = UDim2.fromOffset(2, 0);
+        title.Size = UDim2.new(1, -reserve - 4, 0, top);
+        if description then
+            description.Visible = sub > 0;
+            description.Position = UDim2.fromOffset(2, top + 1);
+            description.Size = UDim2.new(1, -4, 0, sub);
+        end;
+        row.Size = UDim2.new(1, 0, 0, top + (sub > 0 and sub + 5 or 2) + bottom);
+    end;
+    row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit);
+    title:GetPropertyChangedSignal("Text"):Connect(fit);
+    if description then description:GetPropertyChangedSignal("Text"):Connect(fit); end;
+    fit();
+end;
+
+local active_popup;
+local function dismiss_popup()
+    if active_popup then active_popup(); end;
+end;
+
+local function ui_row(section, title, height)
+    local row = Library.Create("Frame", {
+        Parent = section.UI, Size = UDim2.new(1, 0, 0, height),
+        BackgroundTransparency = 1, ZIndex = section.UI.ZIndex,
+    });
+    if not section.isSetting then section:AddContent(row, title); end;
+    return row;
+end;
+
+local function ui_text(parent, title, x, y, width, height, size, key)
+    return Library.Create("TextLabel", {
+        Parent = parent, Text = title, TextSize = math.max(14, size), BackgroundTransparency = 1,
+        Position = UDim2.fromOffset(x, y), Size = UDim2.new(1, width, 0, height),
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        ZIndex = parent.ZIndex + 1,
+    }, { FontFace = "Font", TextColor3 = key or "Text" });
+end;
+
+local function ui_button(parent, title, pos, size, key)
+    local button = Library.Create("TextButton", {
+        Parent = parent, Text = title, TextSize = 14, AutoButtonColor = false,
+        Position = pos, Size = size, ZIndex = parent.ZIndex + 2,
+    }, { FontFace = "Font", TextColor3 = "Text", BackgroundColor3 = key or "Tone" });
+    Library:ApplyCorner(button, 7);
+    button.MouseEnter:Connect(function()
+        motion(button, TweenInfo.new(.12), { BackgroundTransparency = .24 });
+    end);
+    button.MouseLeave:Connect(function()
+        motion(button, TweenInfo.new(.12), { BackgroundTransparency = 0 });
+    end);
+    return button;
+end;
+
+local function value_control(info, normalize, draw)
+    local control = info or {};
+    control.Callback = control.Callback or function() end;
+    function control:Fire()
+        local value = self.Value;
+        task.spawn(self.Callback, type(value) == "table" and table.clone(value) or value);
+    end;
+    function control:SetValue(value, silent)
+        self.Value = normalize(value);
+        draw(self.Value);
+        if not silent then self:Fire(); end;
+    end;
+    function control:Load(value)
+        self:SetValue(value, true);
+        self.Callback(self.Value);
+    end;
+    if control.Flag then Library.Created.Flags[control.Flag] = control; end;
+    control:SetValue(control.Default, true);
+    return control;
+end;
+
+local SubFunctions = {};
+
+function SubFunctions:CreateBadge(info)
+    local row = ui_row(self, info.Text or "Status", 34);
+    local title = ui_text(row, info.Text or "Status", 5, 0, -126, 34, 14);
+    local pill = Library.Create("Frame", {
+        Parent = row, Position = UDim2.new(1, -116, 0, 4), Size = UDim2.fromOffset(112, 26),
+        ZIndex = row.ZIndex + 1,
+    }, { BackgroundColor3 = "Tone" });
+    Library:ApplyCorner(pill, 13);
+    local dot = Library.Create("Frame", {
+        Parent = pill, Position = UDim2.fromOffset(10, 9), Size = UDim2.fromOffset(8, 8),
+        ZIndex = pill.ZIndex + 1,
+    });
+    Library:ApplyCorner(dot, 4);
+    local label = ui_text(pill, "", 25, 0, -32, 26, 14);
+    local badge = {};
+    function badge:SetColor(color)
+        assert(typeof(color) == "Color3", "Expected Color3");
+        self.Color, dot.BackgroundColor3 = color, color;
+    end;
+    function badge:SetValue(value, color)
+        self.Value = tostring(value);
+        label.Text = self.Value;
+        if color then self:SetColor(color); end;
+    end;
+    function badge:ChangeText(text)
+        title.Text = text;
+        info.Text = text;
+    end;
+    badge:SetValue(if info.Default == nil then "Ready" else info.Default, info.Color or RGB(102, 213, 160));
+    return badge;
+end;
+
+function SubFunctions:CreateImageButton(info)
+    local row = ui_row(self, info.Text or "Image", math.clamp(tonumber(info.Height) or 84, 40, 260));
+    local image = Library.Create("ImageButton", {
+        Parent = row, Size = UDim2.fromScale(1, 1), ScaleType = Enum.ScaleType.Fit,
+        ZIndex = row.ZIndex + 1, AutoButtonColor = true,
+    }, { BackgroundColor3 = "Tone" });
+    Library:ApplyCorner(image, 7);
+    local caption = ui_text(image, info.Text or "", 0, 0, 0, 24, 14);
+    caption.Position = UDim2.new(0, 0, 1, -24);
+    caption.TextXAlignment = Enum.TextXAlignment.Center;
+    caption.BackgroundColor3 = RGB(0, 0, 0);
+    caption.BackgroundTransparency = .32;
+    caption.TextColor3 = RGB(255, 255, 255);
+    caption.Visible = caption.Text ~= "";
+    local button = {};
+    function button:SetImage(value)
+        local uri = tostring(value or "");
+        if uri:match("^%d+$") then uri = "rbxassetid://" .. uri; end;
+        image.Image = uri;
+        self.Image = uri;
+    end;
+    function button:ChangeText(value)
+        caption.Text = value;
+        caption.Visible = value ~= "";
+    end;
+    function button:Fire()
+        if info.Callback then task.spawn(info.Callback); end;
+    end;
+    button:SetImage(info.Image);
+    image.Activated:Connect(function() button:Fire(); end);
+    return button;
+end;
+
+function SubFunctions:CreateConfirm(info)
+    local text = info.Text or "Confirm";
+    local row = ui_row(self, text, 34);
+    local trigger = ui_button(row, text, UDim2.fromOffset(0, 0), UDim2.fromScale(1, 1));
+    local dialog, overlay = {}, nil;
+    local function close()
+        if active_popup == close then active_popup = nil; end;
+        if overlay then
+            local old = overlay;
+            overlay = nil;
+            old:Destroy();
+        end;
+    end;
+    function dialog:Close() close(); end;
+    function dialog:Open()
+        if overlay or closed or not row.Parent then return; end;
+        dismiss_popup();
+        active_popup = close;
+        local backdrop = Library.Create("TextButton", {
+            Parent = Library.ScreenUI, Text = "", AutoButtonColor = false, Active = true,
+            BackgroundColor3 = RGB(0, 0, 0), BackgroundTransparency = .4,
+            Size = UDim2.fromScale(1, 1), ZIndex = 4000,
+        });
+        overlay = backdrop;
+        local panel = Library.Create("Frame", {
+            Parent = backdrop, Active = true, AnchorPoint = Vector2.new(.5, .5),
+            Position = UDim2.fromScale(.5, .5), Size = UDim2.new(1, -32, 0, 190), ZIndex = 4001,
+        }, { BackgroundColor3 = "Background" });
+        Library.Create("UISizeConstraint", { Parent = panel, MaxSize = Vector2.new(396, 190) });
+        Library:ApplyCorner(panel, 12);
+        Library:ApplyStroke(panel, "Accent1", 1, "Round");
+        local title = ui_text(panel, info.Title or text, 18, 12, -36, 30, 18);
+        local body = ui_text(panel, info.Message or "Continue?", 18, 46, -36, 78, 14, "Subtext");
+        body.TextWrapped = true;
+        body.TextYAlignment = Enum.TextYAlignment.Top;
+        local cancel = ui_button(panel, info.CancelText or "Cancel", UDim2.new(0, 16, 1, -52), UDim2.new(.5, -21, 0, 36));
+        local confirm = ui_button(panel, info.ConfirmText or "Confirm", UDim2.new(.5, 5, 1, -52), UDim2.new(.5, -21, 0, 36), "Highlight");
+        local function finish(callback)
+            if overlay ~= backdrop then return; end;
+            close();
+            if callback then task.spawn(callback); end;
+        end;
+        cancel.Activated:Connect(function() finish(info.OnCancel); end);
+        confirm.Activated:Connect(function() finish(info.Callback); end);
+        backdrop.Activated:Connect(function() finish(info.OnCancel); end);
+    end;
+    trigger.Activated:Connect(function() dialog:Open(); end);
+    row.Destroying:Connect(close);
+    return dialog;
+end;
+
+function SubFunctions:CreateSegments(info)
+    local options = info.Choices;
+    assert(#options > 0, "Choices must contain at least one entry");
+    local row = ui_row(self, info.Text, 56);
+    ui_text(row, info.Text, 0, 0, 0, 18, 13);
+    local buttons = {};
+    for index, name in ipairs(options) do
+        local button = ui_button(row, name, UDim2.new((index - 1) / #options, 0, 0, 23), UDim2.new(1 / #options, -3, 0, 31));
+        buttons[index] = button;
+        button.Activated:Connect(function() info:SetValue(name); end);
+    end;
+    return value_control(info, function(value)
+        return table.find(options, value) and value or options[1];
+    end, function(value)
+        for i, button in ipairs(buttons) do
+            local selected = options[i] == value;
+            Library:Register(button, {
+                BackgroundColor3 = selected and "Highlight" or "Tone",
+                TextColor3 = selected and "Background" or "Text",
+            }, .14);
+        end;
+    end);
+end;
+
+function SubFunctions:CreateStepper(info)
+    local row = ui_row(self, info.Text, 32);
+    local limits = info.Limits or { 0, 100 };
+    local step = math.max(.0001, info.Increment or 1);
+    ui_text(row, info.Text, 0, 0, -117, 32, 13);
+    local value_label = ui_text(row, "", 0, 0, 0, 32, 14, "Highlight");
+    value_label.Size = UDim2.fromOffset(48, 32);
+    value_label.Position = UDim2.new(1, -80, 0, 0);
+    value_label.TextXAlignment = Enum.TextXAlignment.Center;
+    for _, sign in ipairs({ -1, 1 }) do
+        local button = ui_button(row, sign == 1 and "+" or "−", UDim2.new(1, sign == 1 and -30 or -112, 0, 1), UDim2.fromOffset(30, 30));
+        button.Activated:Connect(function() info:SetValue(info.Value + step * sign); end);
+    end;
+    return value_control(info, function(value)
+        local n = tonumber(value) or limits[1];
+        return math.clamp(limits[1] + math.round((n - limits[1]) / step) * step, limits[1], limits[2]);
+    end, function(value)
+        value_label.Text = string.format("%.5g", value);
+    end);
+end;
+
+function SubFunctions:CreateStatCard(info)
+    local row = ui_row(self, info.Text, 62);
+    ui_text(row, info.Text, 4, 1, -130, 20, 14, "Subtext");
+    local number = ui_text(row, "—", 4, 21, -126, 35, 23);
+    local samples, bars = {}, {};
+    for i = 1, 24 do
+        bars[i] = Library.Create("Frame", {
+            Parent = row, BorderSizePixel = 0, Visible = false, ZIndex = row.ZIndex + 1,
+            AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(1, -126 + i * 5, 0, 51),
+        }, { BackgroundColor3 = "Highlight" });
+    end;
+    local card = {};
+    function card:SetValue(value)
+        self.Value = value;
+        number.Text = tostring(value) .. (info.Suffix or "");
+        if #samples == #bars then table.remove(samples, 1); end;
+        table.insert(samples, value);
+        local peak = math.max(1, table.unpack(samples));
+        for i, sample in ipairs(samples) do
+            local bar = bars[#bars - #samples + i];
+            bar.Visible = true;
+            bar.Size = UDim2.fromOffset(3, math.max(2, math.round(40 * sample / peak)));
+        end;
+    end;
+    return card;
+end;
+
+function SubFunctions:CreateSavedProfiles(info)
+    local row = ui_row(self, info.Text, 176);
+    local list, page, descending = {}, 1, false;
+    local order = ui_button(row, "Name ↑", UDim2.fromOffset(0,0), UDim2.fromOffset(84,26));
+    ui_text(row,"Theme",100,0,-160,26,14,"Subtext");
+    local slots = {};
+    for i = 1, 3 do
+        local y = 31 + (i-1)*37;
+        local slot = {
+            name = ui_text(row,"",2,y,-172,32,14),
+            theme = ui_text(row,"",100,y,-163,32,14,"Subtext"),
+            action = ui_button(row,"Load",UDim2.new(1,-60,0,y),UDim2.fromOffset(60,31)),
+        };
+        slot.action.Activated:Connect(function()
+            if slot.data and not slot.data.active then info.Callback(slot.data.name); end;
+        end);
+        slots[i] = slot;
+    end;
+    local back = ui_button(row,"‹",UDim2.fromOffset(0,146),UDim2.fromOffset(35,28));
+    local next_page = ui_button(row,"›",UDim2.new(1,-35,0,146),UDim2.fromOffset(35,28));
+    local count = ui_text(row,"",38,146,-76,28,14,"Subtext");
+    count.TextXAlignment = Enum.TextXAlignment.Center;
+    local function draw()
+        local pages = math.max(1, math.ceil(#list/3));
+        page = math.clamp(page,1,pages);
+        count.Text = #list == 0 and "No saved profiles" or ("Page " .. page .. " / " .. pages);
+        back.Visible = page > 1;
+        next_page.Visible = page < pages;
+        order.Text = descending and "Name ↓" or "Name ↑";
+        for i, slot in ipairs(slots) do
+            local index = (page-1)*3+i;
+            local data = list[descending and #list-index+1 or index];
+            slot.data = data;
+            slot.name.Text = data and data.name or "";
+            slot.theme.Text = data and data.theme or "";
+            slot.action.Visible = data ~= nil;
+            slot.action.Text = data and data.active and "Active" or "Load";
+            Library:Register(slot.action,{ TextColor3 = data and data.active and "Highlight" or "Text" });
+        end;
+    end;
+    back.Activated:Connect(function() page -= 1; draw(); end);
+    next_page.Activated:Connect(function() page += 1; draw(); end);
+    order.Activated:Connect(function() descending = not descending; page = 1; draw(); end);
+    local widget = {};
+    function widget:SetRows(rows)
+        list = table.clone(rows);
+        table.sort(list,function(a,b) return a.name:lower()<b.name:lower(); end);
+        draw();
+    end;
+    draw();
+    return widget;
+end;
+
+
+
+function SubFunctions:CreateProgress(info)
+    local row = ui_row(self, info.Text, 38);
+    ui_text(row, info.Text, 0, 0, -48, 20, 13);
+    local label = ui_text(row, "", 0, 0, 0, 20, 13, "Highlight");
+    label.TextXAlignment = Enum.TextXAlignment.Right;
+    local track_bar = Library.Create("Frame", {
+        Parent = row, Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, 0, 0, 7),
+        ZIndex = row.ZIndex + 1,
+    }, { BackgroundColor3 = "Tone" });
+    local fill = Library.Create("Frame", {
+        Parent = track_bar, Size = UDim2.fromScale(0, 1), ZIndex = row.ZIndex + 2,
+    }, { BackgroundColor3 = "Highlight" });
+    Library:ApplyCorner(track_bar, 5);
+    Library:ApplyCorner(fill, 5);
+    return value_control(info, function(value)
+        return math.clamp(tonumber(value) or 0, 0, 100);
+    end, function(value)
+        label.Text = math.round(value) .. "%";
+        motion(fill, TweenInfo.new(.2), { Size = UDim2.fromScale(value / 100, 1) });
+    end);
+end;
+
+function SubFunctions:CreateDropdown(info)
+    local section = self;
+    local control = info or {};
+    control.Text = control.Text or "Dropdown";
+    control.Subtext = control.Subtext or "";
+    local row = ui_row(self, control.Text, 56);
+    local title = ui_text(row, control.Text, 0, 0, 0, 18, 13);
+    local description = ui_text(row, control.Subtext, 0, 18, 0, 16, 11, "Subtext");
+    local field = ui_button(row, "", UDim2.fromOffset(0, 22), UDim2.new(1, 0, 0, 32));
+    local outline = Library:ApplyStroke(field, "Accent1", 1, "Round", true);
+    local value_label = ui_text(field, "", 10, 0, -38, 32, 13);
+    local arrow = Library.Create("Frame", {
+        Parent = field, AnchorPoint = Vector2.new(.5, .5), Position = UDim2.new(1, -16, .5, 0),
+        Size = UDim2.fromOffset(12, 12), BackgroundTransparency = 1, ZIndex = field.ZIndex + 1,
+    });
+    for _, sign in ipairs({ -1, 1 }) do
+        local arm = Library.Create("Frame", {
+            Parent = arrow, Position = UDim2.new(.5, sign * 2.4, .5, 0), AnchorPoint = Vector2.new(.5, .5),
+            Size = UDim2.fromOffset(8, 2), Rotation = -sign * 42, ZIndex = arrow.ZIndex + 1,
+        }, { BackgroundColor3 = "Highlight" });
+        Library:ApplyCorner(arm, 2);
+    end;
+    field.AnchorPoint = Vector2.new(0, 1);
+    field.Position = UDim2.fromScale(0, 1);
+    readable_row(row, title, description, 0, 35, self.isSetting);
+    local function layout()
+        title.Text = control.Text;
+        title.TextXAlignment = Enum.TextXAlignment[control.Alignment or "Left"];
+        description.Text = control.Subtext;
+        if not section.isSetting then section:AddContent(row, control.Text .. " " .. control.Subtext); end;
+    end;
+    layout();
+    function control:ChangeText(value) self.Text = value; layout(); end;
+    function control:ChangeSubtext(value) self.Subtext = value or ""; layout(); end;
+    function control:SetAlignment(value) self.Alignment = value; layout(); end;
+    local options = {};
+    local function normalize(value)
+        if not control.Multi then
+            if type(value) == "table" then value = value[1]; end;
+            if value and table.find(control.Choices, value) then return value; end;
+            return nil;
+        end;
+        local values = {};
+        for _, name in ipairs(type(value) == "table" and value or { value }) do
+            if table.find(control.Choices, name) and not table.find(values, name) then table.insert(values, name); end;
+        end;
+        return values;
+    end;
+    local function draw(value)
+        local text = control.Multi and table.concat(value, ", ") or value;
+        value_label.Text = text and text ~= "" and text or "None";
+        for name, button in pairs(options) do
+            local selected = control.Multi and table.find(value, name) or value == name;
+            button.Text = (selected and "  ✓   " or "       ") .. name;
+            Library:Register(button, { TextColor3 = selected and "Highlight" or "Text", BackgroundColor3 = selected and "Tone" or "Background" });
+        end;
+    end;
+    local shield, panel;
+    local function close()
+        if not shield then return; end;
+        if active_popup == close then active_popup = nil; end;
+        panel:Destroy();
+        shield:Destroy();
+        shield = nil;
+        table.clear(options);
+        Library:Register(outline, { Color = "Accent1" }, true);
+        motion(arrow, TweenInfo.new(.16), { Rotation = 0 });
+    end;
+    local function open()
+        if shield then close(); return; end;
+        dismiss_popup();
+        active_popup = close;
+        local screen = Library.ScreenUI;
+        local bounds = screen.AbsoluteSize;
+        local pos = field.AbsolutePosition - screen.AbsolutePosition;
+        local size = field.AbsoluteSize;
+        local width = math.min(math.max(210, size.X), bounds.X - 16);
+        local frame = Library.WindowRoot;
+        local bottom = frame and frame.AbsolutePosition.Y - screen.AbsolutePosition.Y + frame.AbsoluteSize.Y or bounds.Y;
+        local below = math.min(bounds.Y, bottom) - pos.Y - size.Y - 12;
+        local above = pos.Y - 12;
+        if math.max(above, below) < 84 then below = bounds.Y - pos.Y - size.Y - 12; end;
+        local height = math.max(76, math.min(48 + math.clamp(#control.Choices, 1, 6) * 30, math.max(above, below)));
+        local y = math.clamp(below >= height and pos.Y + size.Y + 5 or pos.Y - height - 5, 4, math.max(4, bounds.Y - height - 4));
+        local x = math.clamp(pos.X, 8, math.max(8, bounds.X - width - 8));
+        shield = Library.Create("TextButton", {
+            Parent = screen, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+            AutoButtonColor = false, Text = "", ZIndex = 2000,
+        });
+        shield.Activated:Connect(close);
+        panel = Library.Create("Frame", {
+            Parent = screen, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(width, height),
+            Active = true, BackgroundTransparency = 0, ZIndex = 2001,
+        }, { BackgroundColor3 = "Background" });
+        Library:ApplyCorner(panel, 10);
+        Library:ApplyStroke(panel, "Accent1", 1, "Round");
+        local search = Library.Create("TextBox", {
+            Parent = panel, Position = UDim2.fromOffset(7, 7), Size = UDim2.new(1, -14, 0, 29),
+            PlaceholderText = "Search options", Text = "", ClearTextOnFocus = false, TextSize = 13, ZIndex = 2002,
+        }, { BackgroundColor3 = "Tone", TextColor3 = "Text", FontFace = "Font" });
+        Library:ApplyCorner(search, 7);
+        local list = Library.Create("ScrollingFrame", {
+            Parent = panel, Position = UDim2.fromOffset(6, 41), Size = UDim2.new(1, -12, 1, -46),
+            CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollBarThickness = 0, BackgroundTransparency = 1, ZIndex = 2002, BorderSizePixel = 0,
+        });
+        Library.Create("UIListLayout", { Parent = list, SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) });
+        local empty = ui_text(list, "  No results", 0, 0, 0, 28, 12, "Subtext");
+        empty.Visible = #control.Choices == 0;
+        for index, name in ipairs(control.Choices) do
+            local option = ui_button(list, "", UDim2.fromOffset(0, 0), UDim2.new(1, -5, 0, 28), "Background");
+            option.TextXAlignment = Enum.TextXAlignment.Left;
+            option.TextTruncate = Enum.TextTruncate.AtEnd;
+            option.LayoutOrder = index;
+            options[name] = option;
+            option.Activated:Connect(function()
+                if control.Multi then
+                    local values = table.clone(control.Value);
+                    local found = table.find(values, name);
+                    if found then table.remove(values, found); else table.insert(values, name); end;
+                    control:SetValue(values);
+                else
+                    close();
+                    control:SetValue(name);
+                end;
+            end);
+        end;
+        search:GetPropertyChangedSignal("Text"):Connect(function()
+            local count = 0;
+            for name, button in pairs(options) do
+                button.Visible = name:lower():find(search.Text:lower(), 1, true) ~= nil;
+                if button.Visible then count += 1; end;
+            end;
+            empty.Visible = count == 0;
+            list.CanvasPosition = Vector2.new(0, 0);
+        end);
+        draw(control.Value);
+        Library:Register(outline, { Color = "Highlight" }, true);
+        motion(arrow, TweenInfo.new(.16), { Rotation = 180 });
+    end;
+    function control:SetOptions(values, silent)
+        close();
+        self.Choices = {};
+        for _, name in ipairs(values or {}) do
+            if not table.find(self.Choices, tostring(name)) then table.insert(self.Choices, tostring(name)); end;
+        end;
+        if self.SetValue then self:SetValue(nil, silent); end;
+    end;
+    function control:AddOption(name)
+        close();
+        name = tostring(name);
+        if not table.find(self.Choices, name) then table.insert(self.Choices, name); end;
+    end;
+    function control:RemoveOption(name)
+        close();
+        local index = table.find(self.Choices, name);
+        if index then table.remove(self.Choices, index); self:SetValue(self.Value); end;
+    end;
+    function control:AssignSub(sub)
+        self.has_sub = true;
+        field.MouseButton2Up:Connect(function()
+            sub.Move(UDim2.fromOffset(Mouse.X, Mouse.Y));
+            sub.Visibility(true);
+        end);
+    end;
+    control.ClearDropdown = control.SetOptions;
+    control:SetOptions(control.Choices, true);
+    field.Activated:Connect(open);
+    field:GetPropertyChangedSignal("AbsolutePosition"):Connect(close);
+    row.Destroying:Connect(close);
+    return value_control(control, normalize, draw);
+end;
+
+listen(UserInputService.InputBegan, function(event)
+    if event.KeyCode == Enum.KeyCode.Escape then dismiss_popup(); end;
+end);
+
+local widgets = {
     CreateLabel = function(self, INFO)
         local ParentUI, isSetting = self.UI, self.isSetting;
         if not ParentUI then return; end;
@@ -636,7 +1214,6 @@ local SubFunctions; SubFunctions = {
         nself.Text = nself.Text or "Label";
         nself.Alignment = nself.Alignment or "Center";
 
-        -- UI
         local Background = Library.Create("Frame", {
             Parent = ParentUI,
             Size = UDim2.new(1, 0, 0, (isSetting and 15) or 25),
@@ -654,9 +1231,8 @@ local SubFunctions; SubFunctions = {
             ZIndex = ParentUI.ZIndex,
         }, { FontFace = "Font", TextColor3 = "Text" });
 
-        Library:ApplyTextSize(Label, (isSetting and 14) or 18);
+        readable_row(Background, Label, nil, 0, 0, isSetting);
 
-        -- Functions
         local function Update()
             Label.Text = nself.Text or "";
             Label.TextXAlignment = (nself.Alignment and Enum.TextXAlignment[nself.Alignment]) or Enum.TextXAlignment
@@ -690,7 +1266,6 @@ local SubFunctions; SubFunctions = {
         nself.Alignment = nself.Alignment or "Center";
         nself.Callback = nself.Callback or function(...) end;
 
-        -- UI
         local Background = Library.Create("Frame", {
             Parent = ParentUI,
             Size = UDim2.new(1, 0, 0, (isSetting and 15) or 25),
@@ -707,14 +1282,13 @@ local SubFunctions; SubFunctions = {
             ZIndex = ParentUI.ZIndex,
         }, { FontFace = "Font", TextColor3 = "Text" });
 
-        Library:ApplyTextSize(Label, (isSetting and 11) or 15);
+        readable_row(Background, Label, nil, 0, 0, isSetting);
         Library.Create("UIPadding", {
             Parent = Label,
             PaddingLeft = UDim.new(0, 7),
             PaddingRight = UDim.new(0, 7),
         });
 
-        -- Functions
         local function Update()
             Label.Text = nself.Text or "";
             Label.TextXAlignment = (nself.Alignment and Enum.TextXAlignment[nself.Alignment]) or Enum.TextXAlignment
@@ -742,16 +1316,16 @@ local SubFunctions; SubFunctions = {
         local SubUI;
         local Connections = {}
         function nself:AssignSub(Sub)
+            self.has_sub = true;
             local SettingsUI = Sub.BackUI;
             SubUI = Sub;
 
-            Connections[6] = InputService:Bind({ "MouseButton1", "MouseButton2" }, function()
+            Connections[6] = bind({ "MouseButton1", "MouseButton2" }, function()
                 local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
                 Sub.Visibility((n and SettingsUI.Visible) or false)
             end, false, true);
         end;
 
-        -- Mouse Actions
         local Click = Library:ApplyClick(Background);
 
         Connections[1] = Click.MouseEnter:Connect(function()
@@ -782,12 +1356,10 @@ local SubFunctions; SubFunctions = {
             end;
         end);
 
-        local oldDestroy = Library.Destroy;
-        Library.Destroy = function()
+        local oldDestroy = self.Destroy;
+        self.Destroy = function()
             for _, v in pairs(Connections) do v:Disconnect(); end;
-            if oldDestroy then
-                oldDestroy();
-            end;
+            if oldDestroy then oldDestroy(); end;
         end;
 
         return nself;
@@ -812,7 +1384,6 @@ local SubFunctions; SubFunctions = {
             Library.Created.Flags[nself.Flag] = nself;
         end;
 
-        -- UI
         local Background = Library.Create("Frame", {
             Parent = ParentUI,
             Size = UDim2.new(1, 0, 0, (isSetting and 20) or 30),
@@ -828,7 +1399,6 @@ local SubFunctions; SubFunctions = {
 
         }, { FontFace = "Font", TextColor3 = "Text" });
 
-        Library:ApplyTextSize(Title, (isSetting and 12) or 16);
         Library.Create("UIPadding", {
             Parent = Title,
             PaddingLeft = UDim.new(0, 7),
@@ -844,19 +1414,17 @@ local SubFunctions; SubFunctions = {
             ZIndex = ParentUI.ZIndex,
         }, { FontFace = "Font", TextColor3 = "Subtext" });
 
-        Library:ApplyTextSize(Description, (isSetting and 10) or 14);
         Library.Create("UIPadding", {
             Parent = Description,
             PaddingLeft = UDim.new(0, 7),
             PaddingRight = UDim.new(0, 7),
         });
 
-        -- Visuals
         local Slider = Library.Create("Frame", {
             Parent = Background,
             AnchorPoint = Vector2.new(1, .5),
-            Position = UDim2.new(1, 0, .5, 0),
-            Size = UDim2.new(1, 0, .66, 0),
+            Position = UDim2.new(1, 0, 0, 15),
+            Size = UDim2.fromOffset(44, 22),
             ZIndex = ParentUI.ZIndex,
         }, { BackgroundColor3 = "Background2" });
 
@@ -872,16 +1440,17 @@ local SubFunctions; SubFunctions = {
             ZIndex = ParentUI.ZIndex,
         }, { BackgroundColor3 = "Text" });
 
-        Library:ApplyCorner(Circle, 10);
+        Library:ApplyCorner(Circle, 12);
 
-        -- Functions
+        readable_row(Background, Title, Description, 54, 0, isSetting);
         local function Update()
-            local TweenInfo = TweenInfo.new(.1, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut);
+            local TweenInfo = TweenInfo.new(.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out);
             local Color, Position = (nself.Value and "Highlight") or "Background2",
-                UDim2.new((nself.Value and .55) or .1, 0, .5, 0);
+                UDim2.new((nself.Value and .55) or .05, 0, .5, 0);
 
-            TweenService:Create(Circle, TweenInfo, { Position = Position }):Play();
-            Library:Register(Slider, { BackgroundColor3 = Color }, true);
+            motion(Circle, TweenInfo, { Position = Position });
+            Library:Register(Slider, { BackgroundColor3 = Color }, .18);
+            Library:Register(Circle, { BackgroundColor3 = nself.Value and "Background" or "Text" }, .16);
 
             Title.Text = nself.Text;
             Title.TextXAlignment = (nself.Alignment and Enum.TextXAlignment[nself.Alignment]) or Enum.TextXAlignment
@@ -920,10 +1489,11 @@ local SubFunctions; SubFunctions = {
         local SubUI;
         local Connections = {};
         function nself:AssignSub(Sub)
+            self.has_sub = true;
             local SettingsUI = Sub.BackUI;
             SubUI = Sub;
 
-            Connections[3] = InputService:Bind({ "MouseButton1", "MouseButton2" }, function()
+            Connections[3] = bind({ "MouseButton1", "MouseButton2" }, function()
                 local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
                 Sub.Visibility((n and SettingsUI.Visible) or false)
             end, false, true);
@@ -931,8 +1501,8 @@ local SubFunctions; SubFunctions = {
 
         nself.Switch = function(self) task.spawn(self.SetValue, self, not self.Value); end;
         nself.Unload = function(self)
-            nself.Value = false;
-            Update();
+        nself.Value = false;
+        Update();
         end;
         nself.Fire = function(self) task.spawn(self.Callback, self.Value); end;
         nself.Load = function(self, Value)
@@ -953,12 +1523,10 @@ local SubFunctions; SubFunctions = {
             end;
         end);
 
-        local oldDestroy = Library.Destroy;
-        Library.Destroy = function()
+        local oldDestroy = self.Destroy;
+        self.Destroy = function()
             for _, v in pairs(Connections) do v:Disconnect(); end;
-            if oldDestroy then
-                oldDestroy();
-            end;
+            if oldDestroy then oldDestroy(); end;
         end;
 
         return nself;
@@ -970,7 +1538,7 @@ local SubFunctions; SubFunctions = {
 
         local nself = INFO or {};
         nself.Text = nself.Text or "Keybind";
-        nself.Subtext = nself.Subtext or ""
+        nself.Subtext = nself.Subtext or "";
         nself.Alignment = nself.Alignment or "Left";
         nself.Default = nself.Default or nil;
         nself.Callback = nself.Callback or function(...) end;
@@ -983,7 +1551,6 @@ local SubFunctions; SubFunctions = {
             Library.Created.Flags[nself.Flag] = nself;
         end;
 
-        -- UI
         local Background = Library.Create("Frame", {
             Parent = ParentUI,
             Size = UDim2.new(1, 0, 0, (isSetting and 20) or 30),
@@ -998,7 +1565,6 @@ local SubFunctions; SubFunctions = {
             ZIndex = ParentUI.ZIndex,
         }, { FontFace = "Font", TextColor3 = "Text" });
 
-        Library:ApplyTextSize(Title, (isSetting and 12) or 16);
         Library.Create("UIPadding", {
             Parent = Title,
             PaddingLeft = UDim.new(0, 7),
@@ -1014,7 +1580,6 @@ local SubFunctions; SubFunctions = {
             ZIndex = ParentUI.ZIndex,
         }, { FontFace = "Font", TextColor3 = "Subtext" });
 
-        Library:ApplyTextSize(Description, (isSetting and 10) or 14);
         Library.Create("UIPadding", {
             Parent = Description,
             PaddingLeft = UDim.new(0, 7),
@@ -1024,9 +1589,9 @@ local SubFunctions; SubFunctions = {
         local Subframe = Library.Create("Frame", {
             Parent = Background,
             AnchorPoint = Vector2.new(1, .5),
-            Position = UDim2.new(1, 0, .5, 0),
-            Size = UDim2.new(.1, 0, .75, 0),
-            AutomaticSize = Enum.AutomaticSize.X,
+            Position = UDim2.new(1, 0, 0, 15),
+            Size = UDim2.fromOffset(88, 29),
+            AutomaticSize = Enum.AutomaticSize.None,
             ZIndex = ParentUI.ZIndex,
         }, { BackgroundColor3 = "Background2" });
 
@@ -1038,14 +1603,15 @@ local SubFunctions; SubFunctions = {
             Parent = Subframe,
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 1, 0),
-            TextSize = (isSetting and 10) or 14,
+            TextSize = 14,
+            TextTruncate = Enum.TextTruncate.AtEnd,
             Text = nself.Value or "",
-            AutomaticSize = Enum.AutomaticSize.X,
+            AutomaticSize = Enum.AutomaticSize.None,
             RichText = true,
             ZIndex = ParentUI.ZIndex,
         }, { FontFace = "Font", TextColor3 = "Text" });
 
-        -- Functions
+        readable_row(Background, Title, Description, 96, 0, isSetting);
         local function Update()
             ValueLabel.Text = nself.Value or "";
             Title.Text = nself.Text;
@@ -1065,33 +1631,38 @@ local SubFunctions; SubFunctions = {
         function nself:SetKey(Key)
             nself.Value = Key;
             Update();
+            if nself.on_key_changed then nself.on_key_changed(); end;
 
-            if Old then Old:Disconnect(); end; Old = nil;
+            if Old then connections[Old] = nil; Old:Disconnect(); end; Old = nil;
             if not Key then return; end;
 
-            Old = InputService:Bind(Key, Build(nself.Fire, nself));
+            Old = bind(Key, function()
+                if not Library.recording_key then nself:Fire(); end;
+            end);
         end;
 
         local Doing = false;
         function nself.Start()
-            if Doing then return; end;
+            if Doing or Library.recording_key then return; end;
             Doing = true;
+            Library.recording_key = nself;
             local Found = false;
             local function Recieved(Key)
-                nself:SetKey(Key);
+                nself:SetKey(Key or nself.Value);
+                task.defer(function() Library.recording_key = nil; end);
                 Found = true;
                 Doing = false;
             end;
 
-            InputService:Record(false, {
+            track(InputService:Record(false, {
                 Type = "KeyCode",
                 Break = true,
 
                 Callback = Recieved,
-            });
+            }));
 
             task.spawn(function()
-                while not Found do
+                while not closed and not Found do
                     for i = 1, 3 do
                         if Found then break; end;
                         if i == 1 then
@@ -1124,16 +1695,17 @@ local SubFunctions; SubFunctions = {
         local SubUI;
         local Connections = {};
         function nself:AssignSub(Sub)
+            self.has_sub = true;
             local SettingsUI = Sub.BackUI;
             SubUI = Sub;
 
-            Connections[3] = InputService:Bind({ "MouseButton1", "MouseButton2" }, function()
+            Connections[3] = bind({ "MouseButton1", "MouseButton2" }, function()
                 local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
                 Sub.Visibility((n and SettingsUI.Visible) or false)
             end, false, true);
         end;
 
-        nself.Unload = function(self) task.spawn(self.SetKey, self); end;
+        nself.Unload = function(self) self:SetKey(nil); end;
         nself.Fire = function(self) task.spawn(self.Callback); end;
         nself.Load = nself.SetKey;
         nself:SetKey(nself.Default);
@@ -1148,12 +1720,10 @@ local SubFunctions; SubFunctions = {
             end;
         end);
 
-        local oldDestroy = Library.Destroy;
-        Library.Destroy = function()
+        local oldDestroy = self.Destroy;
+        self.Destroy = function()
             for _, v in pairs(Connections) do v:Disconnect(); end;
-            if oldDestroy then
-                oldDestroy();
-            end;
+            if oldDestroy then oldDestroy(); end;
         end;
 
         return nself;
@@ -1164,6 +1734,7 @@ local SubFunctions; SubFunctions = {
         if not ParentUI then return; end;
 
         local nself = INFO or {};
+        nself.Subtext = nself.Subtext or "";
         nself.Text = nself.Text or "Slider";
         nself.Alignment = nself.Alignment or "Left";
         nself.Callback = nself.Callback or function(...) end;
@@ -1171,7 +1742,7 @@ local SubFunctions; SubFunctions = {
 
         nself.Floats = nself.Floats or 0;
         nself.Default = nself.Default or 0;
-        nself.Limits = nself.Limits or { 0, 100 }; -- Min / Max
+        nself.Limits = nself.Limits or { 0, 100 };
         nself.Limits[1] = nself.Limits[1] or 0;
         nself.Limits[2] = nself.Limits[2] or 100;
         nself.Increment = nself.Increment or 1;
@@ -1182,7 +1753,6 @@ local SubFunctions; SubFunctions = {
             Library.Created.Flags[nself.Flag] = nself;
         end;
 
-        -- UI
         local Background = Library.Create("Frame", {
             Parent = ParentUI,
             Size = UDim2.new(1, 0, 0, (isSetting and 20) or 30),
@@ -1197,18 +1767,23 @@ local SubFunctions; SubFunctions = {
             ZIndex = ParentUI.ZIndex,
         }, { FontFace = "Font", TextColor3 = "Text" });
 
-        Library:ApplyTextSize(Title, (isSetting and 12) or 16);
         Library.Create("UIPadding", {
             Parent = Background,
             PaddingLeft = UDim.new(0, 7),
             PaddingRight = UDim.new(0, 7),
         });
 
+        local Description = ui_text(Background, nself.Subtext or "", 0, 0, 0, 18, 14, "Subtext");
+        nself.ChangeSubtext = function(_, value)
+            nself.Subtext = value or "";
+            Description.Text = nself.Subtext;
+            if not isSetting then self:AddContent(Background, nself.Text .. " " .. nself.Subtext); end;
+        end;
         local Subframe = Library.Create("Frame", {
             Parent = Background,
             AnchorPoint = Vector2.new(1, 0),
             Position = UDim2.new(1, 0, 0, 0),
-            Size = UDim2.new(.2, 0, .5, 0),
+            Size = UDim2.fromOffset(56, 25),
             ZIndex = ParentUI.ZIndex,
         }, { BackgroundColor3 = "Background2" });
 
@@ -1229,7 +1804,7 @@ local SubFunctions; SubFunctions = {
             Parent = Background,
             AnchorPoint = Vector2.new(.5, 1),
             Position = UDim2.new(.5, 0, 1, 0),
-            Size = UDim2.new(1, 0, .185, 0),
+            Size = UDim2.new(1, 0, 0, 7),
             ZIndex = ParentUI.ZIndex,
         }, { BackgroundColor3 = "Tone" });
 
@@ -1256,21 +1831,34 @@ local SubFunctions; SubFunctions = {
         Library:ApplyRatio(SliderCircle, 1, "Height", true);
 
         local isSliding = false;
+        local last_percent;
+        local loading_value = false;
+        local fill_tween;
+        Library.Create("UIGradient", {
+            Parent = Slider_Fill, Transparency = NumberSequence.new(.35, 0),
+        });
 
+        readable_row(Background, Title, Description, 65, 16, isSetting);
         local function Update()
             nself.Value = math.clamp(nself.Value, unpack(nself.Limits));
             local Value = nself.Value;
-            local Percent = ((nself.Value - nself.Limits[1]) / (nself.Limits[2] - nself.Limits[1]));
-            local TweenInfo = TweenInfo.new(.05, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut);
-            TweenService:Create(Slider_Fill, TweenInfo, { Size = UDim2.new(Percent, 0, 1, 0) }):Play();
+            local span = nself.Limits[2] - nself.Limits[1];
+            local percent = span > 0 and (Value - nself.Limits[1]) / span or 0;
+            if last_percent ~= percent then
+                last_percent = percent;
+                if fill_tween then fill_tween:Cancel(); end;
+                fill_tween = motion(Slider_Fill, TweenInfo.new(isSliding and .07 or .22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+                    Size = UDim2.fromScale(percent, 1),
+                });
 
+            end;
             local Converted = string.format("%." .. tostring(nself.Floats) .. "f", Value);
             ValueBox.Text = (tonumber(Converted) % 1 == 0 and tostring(math.floor(Value))) or Converted;
             Title.Text = nself.Text;
             Title.TextXAlignment = (nself.Alignment and Enum.TextXAlignment[nself.Alignment]) or Enum.TextXAlignment
                 .Left;
 
-            nself:Fire();
+            if not loading_value then nself:Fire(); end;
             if not isSetting then
                 local Content = nself.Text .. "_" .. (nself.Subtext or "");
                 self:AddContent(Background, Content);
@@ -1281,7 +1869,7 @@ local SubFunctions; SubFunctions = {
             isSliding = true;
 
             task.spawn(function()
-                while isSliding do
+                while not closed and isSliding do
                     local absPX, absSX = Slider_Back.AbsolutePosition.X, Slider_Back.AbsoluteSize.X;
                     local x = Mouse.X;
 
@@ -1289,14 +1877,16 @@ local SubFunctions; SubFunctions = {
                     Percent = math.clamp(Percent, 0, 1);
                     local Value = ((nself.Limits[2] - nself.Limits[1]) * Percent) + nself.Limits[1];
 
-                    local increment = tonumber(nself.Increment) or 1
-                    Value = math.floor((Value / increment) + 0.5) * increment
+                    local increment = math.max(.000001, tonumber(nself.Increment) or 1);
+                    Value = math.floor((Value / increment) + 0.5) * increment;
 
-                    nself.Value = Value;
-                    Update();
+                    if Value ~= nself.Value then
+                        nself.Value = Value;
+                        Update();
+                    end;
 
                     RunService.Heartbeat:Wait();
-                end
+                end;
             end);
         end;
 
@@ -1305,7 +1895,7 @@ local SubFunctions; SubFunctions = {
         end;
 
         local input_ended_conn;
-        input_ended_conn = UserInputService.InputEnded:Connect(function(input)
+        input_ended_conn = listen(UserInputService.InputEnded, function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 then
                 End();
             end;
@@ -1329,27 +1919,30 @@ local SubFunctions; SubFunctions = {
         local SubUI;
         local Connections = {};
         function nself:AssignSub(Sub)
+            self.has_sub = true;
             local SettingsUI = Sub.BackUI;
             SubUI = Sub;
 
-            Connections[4] = InputService:Bind({ "MouseButton1", "MouseButton2" }, function()
+            Connections[4] = bind({ "MouseButton1", "MouseButton2" }, function()
                 local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
                 Sub.Visibility((n and SettingsUI.Visible) or false)
             end, false, true);
         end;
 
         nself.Fire = function(self) task.spawn(self.Callback, self.Value); end;
-        nself.LoadFire = function(self) self.Callback(self.Value); end; -- sync version
+        nself.LoadFire = function(self) self.Callback(self.Value); end;
         nself.Load = function(self, nv)
-            nself.Value = nv or false;
-            nself:LoadFire(); -- fires synchronously during load
+            nself.Value = tonumber(nv) or nself.Value;
+            loading_value = true;
             Update();
+            loading_value = false;
+            nself:LoadFire();
         end;
         Update();
 
         ValueBox.FocusLost:Connect(function()
             local BoxVal = tonumber(ValueBox.Text);
-            nself:SetValue(BoxVal);
+            nself:SetValue(BoxVal or nself.Value);
         end);
 
         local Click = Library:ApplyClick(Slider_Back);
@@ -1365,12 +1958,10 @@ local SubFunctions; SubFunctions = {
 
         Connections[3] = input_ended_conn;
 
-        local oldDestroy = Library.Destroy;
-        Library.Destroy = function()
+        local oldDestroy = self.Destroy;
+        self.Destroy = function()
             for _, v in pairs(Connections) do v:Disconnect(); end;
-            if oldDestroy then
-                oldDestroy();
-            end;
+            if oldDestroy then oldDestroy(); end;
         end;
 
         return nself;
@@ -1382,7 +1973,7 @@ local SubFunctions; SubFunctions = {
 
         local nself = INFO or {};
         nself.Text = nself.Text or "Input Box";
-        nself.Subtext = nself.Subtext or ""
+        nself.Subtext = nself.Subtext or "";
         nself.Alignment = nself.Alignment or "Left";
         nself.Default = nself.Default or "";
         nself.Placeholder = nself.Placeholder or "";
@@ -1395,7 +1986,6 @@ local SubFunctions; SubFunctions = {
             Library.Created.Flags[nself.Flag] = nself;
         end;
 
-        -- UI
         local Background = Library.Create("Frame", {
             Parent = ParentUI,
             Size = UDim2.new(1, 0, 0, (isSetting and 20) or 30),
@@ -1405,12 +1995,11 @@ local SubFunctions; SubFunctions = {
 
         local Title = Library.Create("TextLabel", {
             Parent = Background,
-            Size = UDim2.new(.75, 0, (nself.Subtext == "" and 1) or .5, 0),
+            Size = UDim2.new(.54, 0, (nself.Subtext == "" and 1) or .5, 0),
             BackgroundTransparency = 1,
             ZIndex = ParentUI.ZIndex,
         }, { FontFace = "Font", TextColor3 = "Text" });
 
-        Library:ApplyTextSize(Title, (isSetting and 12) or 16);
         Library.Create("UIPadding", {
             Parent = Title,
             PaddingLeft = UDim.new(0, 7),
@@ -1420,13 +2009,12 @@ local SubFunctions; SubFunctions = {
         local Description = Library.Create("TextLabel", {
             Parent = Background,
             AnchorPoint = Vector2.new(0, 1),
-            Size = UDim2.new(.75, 0, .5, 0),
+            Size = UDim2.new(.54, 0, .5, 0),
             Position = UDim2.new(0, 0, 1, 0),
             BackgroundTransparency = 1,
             ZIndex = ParentUI.ZIndex,
         }, { FontFace = "Font", TextColor3 = "Subtext" });
 
-        Library:ApplyTextSize(Description, (isSetting and 10) or 14);
         Library.Create("UIPadding", {
             Parent = Description,
             PaddingLeft = UDim.new(0, 7),
@@ -1435,9 +2023,9 @@ local SubFunctions; SubFunctions = {
 
         local Subframe = Library.Create("Frame", {
             Parent = Background,
-            AnchorPoint = Vector2.new(1, .5),
-            Position = UDim2.new(1, 0, .5, 0),
-            Size = UDim2.new(.25, 0, .75, 0),
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.fromScale(0, 1),
+            Size = UDim2.new(1, 0, 0, 33),
             ClipsDescendants = true,
             ZIndex = ParentUI.ZIndex,
         }, { BackgroundColor3 = "Background2" });
@@ -1450,7 +2038,7 @@ local SubFunctions; SubFunctions = {
             Parent = Subframe,
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 1, 0),
-            TextSize = 14,
+            TextSize = 15,
             Text = nself.Value or "",
             PlaceholderText = nself.Placeholder,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -1465,6 +2053,7 @@ local SubFunctions; SubFunctions = {
             PaddingRight = UDim.new(0, 2),
         });
 
+        readable_row(Background, Title, Description, 0, 36, isSetting);
         local function Update()
             ValueBox.Text = nself.Value or "";
             Title.Text = nself.Text;
@@ -1502,10 +2091,10 @@ local SubFunctions; SubFunctions = {
         end;
 
         nself.Fire = function(self) task.spawn(self.Callback, self.Value); end;
-        nself.LoadFire = function(self) self.Callback(self.Value); end; -- sync version
+        nself.LoadFire = function(self) self.Callback(self.Value); end;
         nself.Load = function(self, nv)
             nself.Value = nv or false;
-            nself:LoadFire(); -- fires synchronously during load
+            nself:LoadFire();
             Update();
         end;
         nself:Fire();
@@ -1513,425 +2102,9 @@ local SubFunctions; SubFunctions = {
 
         local Connections = {};
 
-        Connections[1] = ValueBox.Focused:Connect(function()
-            local Info = TweenInfo.new(.25, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut);
-
-            TweenService:Create(Title, TweenInfo.new(.1), { TextTransparency = 1 }):Play();
-            TweenService:Create(Description, TweenInfo.new(.1), { TextTransparency = 1 }):Play();
-            TweenService:Create(Subframe, Info, { Size = UDim2.new(1, 0, .75, 0) }):Play();
-        end);
-
-        Connections[2] = ValueBox.FocusLost:Connect(function()
-            local Info = TweenInfo.new(.1, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut);
-
-            TweenService:Create(Title, TweenInfo.new(.2), { TextTransparency = 0 }):Play();
-            TweenService:Create(Description, TweenInfo.new(.2), { TextTransparency = 0 }):Play();
-            TweenService:Create(Subframe, Info, { Size = UDim2.new(.25, 0, .75, 0) }):Play();
-
+        Connections[1] = ValueBox.FocusLost:Connect(function()
             nself:SetValue(ValueBox.Text);
         end);
-
-        return nself;
-    end,
-
-    CreateDropdown = function(self, INFO)
-        local ParentUI, isSetting = self.UI, self.isSetting;
-        if not ParentUI then return; end;
-
-        local nself = INFO or {};
-        nself.Text = nself.Text or "Dropdown";
-        nself.Subtext = nself.Subtext or ""
-        nself.Alignment = nself.Alignment or "Left";
-        nself.Choices = nself.Choices or {};
-        nself.Multi = nself.Multi or false;
-        nself.Default = nself.Default or nil;
-        nself.Callback = nself.Callback or function(...) end;
-        nself.Flag = nself.Flag or nil;
-
-        nself.Value = nself.Default or nil;
-
-        if nself.Flag then
-            Library.Created.Flags[nself.Flag] = nself;
-        end;
-
-        -- UI
-        local Background = Library.Create("Frame", {
-            Parent = ParentUI,
-            Size = UDim2.new(1, 0, 0, (isSetting and 20) or 30),
-            BackgroundTransparency = 1,
-            ZIndex = ParentUI.ZIndex,
-        });
-
-        local Title = Library.Create("TextLabel", {
-            Parent = Background,
-            Size = UDim2.new(.75, 0, (nself.Subtext == "" and 1) or .5, 0),
-            BackgroundTransparency = 1,
-            ZIndex = ParentUI.ZIndex,
-        }, { FontFace = "Font", TextColor3 = "Text" });
-
-        Library:ApplyTextSize(Title, (isSetting and 12) or 16);
-        Library.Create("UIPadding", {
-            Parent = Title,
-            PaddingLeft = UDim.new(0, 7),
-            PaddingRight = UDim.new(0, 7),
-        });
-
-        local Description = Library.Create("TextLabel", {
-            Parent = Background,
-            AnchorPoint = Vector2.new(0, 1),
-            Size = UDim2.new(.75, 0, .5, 0),
-            Position = UDim2.new(0, 0, 1, 0),
-            BackgroundTransparency = 1,
-            ZIndex = ParentUI.ZIndex,
-        }, { FontFace = "Font", TextColor3 = "Subtext" });
-
-        Library:ApplyTextSize(Description, (isSetting and 10) or 14);
-        Library.Create("UIPadding", {
-            Parent = Description,
-            PaddingLeft = UDim.new(0, 7),
-            PaddingRight = UDim.new(0, 7),
-        });
-
-        local Subframe = Library.Create("Frame", {
-            Parent = Background,
-            AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, 0, 0, 0),
-            Size = UDim2.new(.4, 0, 1, 0),
-            ZIndex = ParentUI.ZIndex,
-        }, { BackgroundColor3 = "Background2" });
-
-        Library:ApplyCorner(Subframe, 6);
-        Library:ApplyStroke(Subframe, "Accent1", 1, "Round");
-        Library.Create("UIPadding", {
-            Parent = Subframe,
-            PaddingLeft = UDim.new(0, 7),
-            PaddingRight = UDim.new(0, 7),
-        });
-
-        local Visuals = Library.Create("Frame", {
-            Parent = Subframe,
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, 0, Subframe.AbsoluteSize.Y),
-            ZIndex = ParentUI.ZIndex,
-        });
-
-        local Circle = Library.Create("Frame", {
-            Parent = Visuals,
-            AnchorPoint = Vector2.new(1, .5),
-            Position = UDim2.new(1, -2, .5, 0),
-            Size = UDim2.new(0, 5, 0, 5),
-            ZIndex = ParentUI.ZIndex,
-        }, { BackgroundColor3 = "Text" });
-
-        Library:ApplyCorner(Circle, 100);
-
-        local ValueLabel = Library.Create("TextLabel", {
-            Parent = Visuals,
-            BackgroundTransparency = 1,
-            Size = UDim2.new(.8, 0, 1, 0),
-            TextSize = 11,
-            Text = "None",
-            TextXAlignment = Enum.TextXAlignment.Left,
-            ClipsDescendants = true,
-            ZIndex = ParentUI.ZIndex,
-        }, { FontFace = "Font", TextColor3 = "Text" });
-
-        local SearchBox = Library.Create("TextBox", {
-            Parent = Visuals,
-            BackgroundTransparency = 1,
-            Size = UDim2.new(.8, 0, 1, 0),
-            TextSize = 11,
-            Text = "",
-            PlaceholderText = "Search: ",
-            TextXAlignment = Enum.TextXAlignment.Left,
-            ClipsDescendants = true,
-            Visible = false,
-            ZIndex = ParentUI.ZIndex + 10,
-        }, { FontFace = "Font", TextColor3 = "Text" });
-
-        Library.Create("UIPadding", {
-            Parent = SearchBox,
-            PaddingLeft = UDim.new(0, 7),
-            PaddingRight = UDim.new(0, 7),
-        });
-
-        local ItemHolder = Library.Create("ScrollingFrame", {
-            Parent = Subframe,
-            AnchorPoint = Vector2.new(0, 1),
-            BackgroundTransparency = 1,
-            Position = UDim2.new(0, 0, 1, 0),
-            Size = UDim2.new(1, 0, 0, 150),
-            AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            CanvasSize = UDim2.new(0, 0, 0, 0),
-            ScrollBarThickness = 1,
-            Visible = false,
-            ZIndex = ParentUI.ZIndex,
-        }, { ScrollBarImageColor3 = "Highlight" });
-
-        Library:ApplyPadding(ItemHolder, 5);
-        Library.Create("UIListLayout", {
-            Parent = ItemHolder,
-            Padding = UDim.new(0, 5),
-        });
-
-        local Options = {};
-        local function Update()
-            for i, v in pairs(Options) do
-                if (nself.Value == i) or (typeof(nself.Value) == "table" and table.find(nself.Value, i)) then
-                    Library:Register(v[2], { Color = "Selected" }, true);
-                else
-                    Library:Register(v[2], { Color = "Accent1" }, true);
-                end;
-            end;
-
-            if typeof(nself.Value) == "table" then
-                local Concated = table.concat(nself.Value, ", ");
-                ValueLabel.Text = (Concated ~= "" and Concated) or "None";
-            else
-                ValueLabel.Text = nself.Value or "None";
-            end;
-
-            Title.Text = nself.Text;
-            Title.TextXAlignment = (nself.Alignment and Enum.TextXAlignment[nself.Alignment]) or Enum.TextXAlignment
-                .Left;
-            Description.Text = nself.Subtext;
-            Description.TextXAlignment = (nself.Alignment and Enum.TextXAlignment[nself.Alignment]) or
-                Enum.TextXAlignment.Left;
-
-            if not isSetting then
-                local Content = nself.Text .. "_" .. (nself.Subtext or "");
-                self:AddContent(Background, Content);
-            end;
-        end;
-
-        local function ToggleOption(Option)
-            if nself.Multi then
-                nself.Value = nself.Value or {};
-
-                local Found = table.find(nself.Value, Option);
-                if Found then
-                    table.remove(nself.Value, Found);
-                else
-                    table.insert(nself.Value, Option);
-                end;
-            else
-                if nself.Value ~= Option then
-                    nself.Value = Option;
-                else
-                    nself.Value = nil;
-                end;
-            end;
-
-            nself:Fire();
-            Update();
-        end;
-
-        function nself:ChangeText(nv)
-            nself.Text = nv;
-            Update();
-        end;
-
-        function nself:ChangeSubtext(nv)
-            nself.Subtext = nv;
-            Update();
-        end;
-
-        function nself:SetAlignment(nv)
-            nself.Alignment = nv;
-            Update();
-        end;
-
-        function nself:SetOptions(New)
-            for idx, _ in pairs(Options) do
-                nself:RemoveOption(idx);
-            end;
-
-            for _, nv in ipairs(New) do
-                nself:AddOption(nv);
-            end;
-
-            nself:SetValue();
-            nself:Fire();
-            Update();
-        end;
-
-        function nself:AddOption(Option)
-            if not Option then return; end;
-            Option = tostring(Option);
-
-            local OptionFrame = Library.Create("Frame", {
-                Parent = ItemHolder,
-                Size = UDim2.new(1, 0, 0, 20),
-                BackgroundTransparency = 1,
-                ZIndex = ParentUI.ZIndex + 11
-            });
-
-            Library:ApplyCorner(OptionFrame, 4);
-            Library:ApplyTextSize(Library.Create("TextLabel", {
-                Parent = OptionFrame,
-                BackgroundTransparency = 1,
-                Size = UDim2.new(1, 0, 1, 0),
-                Text = Option,
-                ZIndex = ParentUI.ZIndex + 11
-            }, { FontFace = "Font", TextColor3 = "Text" }), 10);
-
-            Options[Option] = { OptionFrame, Library:ApplyStroke(OptionFrame, "Accent1", 1, "Round") };
-
-            local OptionClick = Library:ApplyClick(OptionFrame);
-            OptionClick.ZIndex = ParentUI.ZIndex + 12;
-            OptionClick.MouseButton1Up:Connect(function()
-                ToggleOption(Option);
-            end);
-        end;
-
-        function nself:RemoveOption(Option)
-            if Option and Options[Option] then
-                Options[Option][1]:Destroy();
-                Options[Option] = nil;
-            end;
-        end;
-
-        for _, v in pairs(nself.Choices) do
-            nself:AddOption(v);
-        end;
-
-        function nself:SetValue(Value)
-            if nself.Multi and typeof(Value) ~= "table" then
-                Value = { Value };
-            elseif not nself.Multi and typeof(Value) == "table" then
-                Value = unpack(Value);
-            end;
-
-            nself.Value = Value;
-            nself:Fire();
-            Update();
-        end;
-
-        nself.ClearDropdown = nself.SetOptions;
-        nself.Fire = function(self) task.spawn(self.Callback, self.Value); end;
-        nself.Load = function(self, Value)
-            nself.Value = Value or false;
-            self.Callback(self.Value);
-            Update();
-        end;
-        
-        Update();
-
-        local SubUI;
-        local Connections = {};
-        function nself:AssignSub(Sub)
-            local SettingsUI = Sub.BackUI;
-            SubUI = Sub;
-
-            Connections[5] = InputService:Bind({ "MouseButton1", "MouseButton2" }, function()
-                local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
-                Sub.Visibility((n and SettingsUI.Visible) or false)
-            end, false, true);
-        end;
-
-        local Click = Library:ApplyClick(Background);
-        Connections[1] = SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-            for Contents, Objects in pairs(Options) do
-                local l1, l2 = string.lower(SearchBox.Text), string.lower(Contents);
-
-                Objects[1].Visible = string.match(l2, l1);
-            end;
-        end);
-
-        local lastC = tick();
-        local OriginalSize = Subframe.Size;
-        local OriginalPosition = Subframe.Position; 
-
-        local function Show()
-            local AbsPos = Subframe.AbsolutePosition;
-            local AbsSize = Subframe.AbsoluteSize;
-            local RowSize = Background.AbsoluteSize;
-
-            local AnchorX = AbsPos.X + AbsSize.X;
-            local AnchorY = AbsPos.Y;
-
-            Subframe.Parent = Library.ScreenUI;
-            Subframe.Position = UDim2.new(0, AnchorX, 0, AnchorY);
-            Subframe.Size = UDim2.new(0, AbsSize.X, 0, AbsSize.Y); 
-
-            Subframe.ZIndex = ParentUI.ZIndex + 10;
-            Circle.ZIndex = ParentUI.ZIndex + 10;
-            ValueLabel.ZIndex = ParentUI.ZIndex + 10;
-            ItemHolder.ZIndex = ParentUI.ZIndex + 10;
-
-            SearchBox.Visible = true;
-            ValueLabel.Visible = false;
-
-            local Tween = TweenService:Create(Subframe,
-                TweenInfo.new(.25, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
-                { Size = UDim2.new(0, RowSize.X, 0, RowSize.Y + 150) });
-            Tween:Play();
-            Tween.Completed:Wait();
-            ItemHolder.Visible = true;
-        end;
-
-        local function Hide()
-            ItemHolder.Visible = false;
-            SearchBox.Visible = false;
-
-            pcall(function() Subframe.Parent = Background; end);
-            Subframe.Position = OriginalPosition;
-
-            local Tween = TweenService:Create(Subframe,
-                TweenInfo.new(.25, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
-                { Size = OriginalSize });
-            Tween:Play();
-            Tween.Completed:Wait();
-
-            Subframe.ZIndex = ParentUI.ZIndex;
-            Circle.ZIndex = ParentUI.ZIndex;
-            ValueLabel.ZIndex = ParentUI.ZIndex;
-            ItemHolder.ZIndex = ParentUI.ZIndex;
-
-            ValueLabel.Visible = true;
-        end;
-
-        local Listing = false;
-        Connections[2] = Click.MouseButton1Up:Connect(function()
-            if not MouseInBounds(Subframe.AbsolutePosition, Subframe.AbsoluteSize) then
-                return;
-            end;
-
-            Listing = not Listing;
-
-            if lastC < tick() - .5 then
-                lastC = tick();
-                if Listing then
-                    Show();
-                else
-                    Hide();
-                end;
-            end;
-        end);
-
-        Connections[3] = Click.MouseButton2Up:Connect(function()
-            if SubUI then
-                SubUI.Visibility(true);
-                SubUI.Move(UDim2.new(0, Mouse.X, 0, Mouse.Y));
-            end;
-        end);
-
-        Connections[4] = InputService:Bind({ "MouseButton1", "MouseButton2" }, function()
-            if not MouseInBounds(Subframe.AbsolutePosition, Subframe.AbsoluteSize) then
-                if lastC < tick() - .5 then
-                    lastC = tick();
-                    Hide();
-                end;
-            end;
-        end, true, true)
-
-        local oldDestroy = Library.Destroy;
-        Library.Destroy = function()
-            for _, v in pairs(Connections) do v:Disconnect(); end;
-            if oldDestroy then
-                oldDestroy();
-            end;
-        end;
 
         return nself;
     end,
@@ -1941,7 +2114,7 @@ local SubFunctions; SubFunctions = {
         if not ParentUI then return; end;
 
         local nself = INFO or {};
-        nself.Default = nself.Default or {}; -- { "Log1", "Log2", "Log3" }
+        nself.Default = nself.Default or {};
         nself.Size = nself.Size or 60;
         nself.Max = nself.Max or 99;
         nself.Logs = {};
@@ -1951,7 +2124,7 @@ local SubFunctions; SubFunctions = {
             BackgroundTransparency = 1,
             Size = UDim2.new(1, 0, 0, (isSetting and ((nself.Size / 2) or 30)) or (nself.Size or (60))),
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
-            ScrollBarThickness = 1,
+            ScrollBarThickness = 0,
             CanvasSize = UDim2.new(0, 0, 0, 0),
             ZIndex = ParentUI.ZIndex,
         });
@@ -1964,16 +2137,8 @@ local SubFunctions; SubFunctions = {
             SortOrder = Enum.SortOrder.LayoutOrder,
         });
 
-        Library.Create("Frame", {
-            Parent = Background,
-            BackgroundTransparency = 1,
-            Size = UDim2.new(1, 0, (isSetting and .2) or .3, 0),
-            LayoutOrder = 999999,
-            ZIndex = ParentUI.ZIndex,
-        });
-
         local function Update()
-            local keys = {}
+            local keys = {};
             for k in pairs(nself.Logs) do
                 table.insert(keys, k);
             end;
@@ -2004,8 +2169,9 @@ local SubFunctions; SubFunctions = {
             local EF = Library.Create("Frame", {
                 Parent = Background,
                 BackgroundTransparency = 1,
-                Size = UDim2.new(1, 0, (isSetting and .2) or .3, 0),
+                Size = UDim2.new(1, -3, 0, 23),
                 Name = tostring(Entries),
+                LayoutOrder = Entries,
                 ZIndex = ParentUI.ZIndex,
             });
 
@@ -2020,7 +2186,8 @@ local SubFunctions; SubFunctions = {
                 TextXAlignment = Enum.TextXAlignment.Left
             }, { FontFace = "Font", TextColor3 = "Text" });
 
-            Library:ApplyTextSize(EF_Desc, 16);
+            EF_Desc.TextSize = 12;
+            EF_Desc.TextTruncate = Enum.TextTruncate.AtEnd;
             Library.Create("UIPadding", {
                 Parent = EF_Desc,
                 PaddingLeft = UDim.new(.1, 0),
@@ -2037,7 +2204,6 @@ local SubFunctions; SubFunctions = {
                 ZIndex = ParentUI.ZIndex,
             }, { FontFace = "Font", TextColor3 = "Text" });
 
-
             local Connections = {};
             local cc = Entries;
             local SubUI;
@@ -2045,7 +2211,7 @@ local SubFunctions; SubFunctions = {
                 local SettingsUI = Sub.BackUI;
                 SubUI = Sub;
 
-                Connections[2] = InputService:Bind({ "MouseButton1", "MouseButton2" }, function()
+                Connections[2] = bind({ "MouseButton1", "MouseButton2" }, function()
                     local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
                     Sub.Visibility((n and SettingsUI.Visible) or false)
                 end, false, true);
@@ -2063,12 +2229,12 @@ local SubFunctions; SubFunctions = {
                 Update();
             end;
 
-            if Library.Maid then
-                Library.Maid:GiveTask(eINFO.Destroy);
-            end;
-
             nself.Logs[Entries] = { eINFO, Number, Contents };
             Entries = Entries + 1;
+            if nself.Logs[cc - nself.Max] then nself.Logs[cc - nself.Max][1]:Destroy(); end;
+            task.defer(function()
+                if Background.Parent then Background.CanvasPosition = Vector2.new(0, math.max(0, Background.AbsoluteCanvasSize.Y - Background.AbsoluteSize.Y)); end;
+            end);
 
             Update();
 
@@ -2092,7 +2258,7 @@ local SubFunctions; SubFunctions = {
                 nself.Logs[Entry][1]:Destroy();
             else
                 for _, v in pairs(nself.Logs) do
-                    local Contents = v[2].Text;
+                    local Contents = v[3];
                     local l1, l2 = string.lower(Contents), string.lower(Entry);
 
                     if l1 == l2 then
@@ -2122,433 +2288,391 @@ local SubFunctions; SubFunctions = {
     end,
 
     CreateColorPicker = function(self, INFO)
-        local ParentUI, isSetting = self.UI, self.isSetting;
-        if not ParentUI then return; end;
+    local ParentUI, isSetting = self.UI, self.isSetting;
+    if not ParentUI then return; end;
 
-        local nself = INFO or {};
-        nself.Text = nself.Text or "Color Picker";
-        nself.Subtext = nself.Subtext or "";
-        nself.Alignment = nself.Alignment or "Left";
-        nself.Default = nself.Default or Color3.fromRGB(121, 115, 234);
-        nself.ThemeKey = nself.ThemeKey or nil;
-        nself.Callback = nself.Callback or function(...) end;
-        nself.Flag = nself.Flag or nil;
+    local nself = INFO or {};
+    nself.Text = nself.Text or "Color Picker";
+    nself.Subtext = nself.Subtext or "";
+    nself.Alignment = nself.Alignment or "Left";
+    nself.Default = nself.Default or Color3.fromRGB(121, 115, 234);
+    nself.ThemeKey = nself.ThemeKey or nil;
+    nself.Callback = nself.Callback or function(...) end;
+    nself.Flag = nself.Flag or nil;
 
-        nself.Value = nself.Default;
+    nself.Value = nself.Default;
 
-        if nself.Flag then
-            Library.Created.Flags[nself.Flag] = nself;
-        end;
-
-        local hue, sat, val = Color3.toHSV(nself.Value);
-
-        -- Header row
-        local Background = Library.Create("Frame", {
-            Parent = ParentUI,
-            Size = UDim2.new(1, 0, 0, 30),
-            BackgroundTransparency = 1,
-            ZIndex = ParentUI.ZIndex,
-        });
-
-        local Title = Library.Create("TextLabel", {
-            Parent = Background,
-            Size = UDim2.new(.75, 0, 1, 0),
-            BackgroundTransparency = 1,
-            ZIndex = ParentUI.ZIndex,
-        }, { FontFace = "Font", TextColor3 = "Text" });
-
-        Library:ApplyTextSize(Title, 16);
-        Library.Create("UIPadding", {
-            Parent = Title,
-            PaddingLeft = UDim.new(0, 7),
-        });
-
-        local Preview = Library.Create("Frame", {
-            Parent = Background,
-            AnchorPoint = Vector2.new(1, .5),
-            Position = UDim2.new(1, 0, .5, 0),
-            Size = UDim2.new(0, 24, 0, 18),
-            BackgroundColor3 = nself.Value,
-            ZIndex = ParentUI.ZIndex,
-        });
-        Library:ApplyCorner(Preview, 4);
-        Library:ApplyStroke(Preview, "Accent1", 1, "Round");
-
-        -- Popup panel
-        local Popup = Library.Create("Frame", {
-            Parent = ParentUI,
-            Size = UDim2.new(1, 0, 0, 130),
-            BackgroundTransparency = 1,
-            ZIndex = ParentUI.ZIndex + 5,
-            Visible = false,
-        });
-
-        Library.Create("UIPadding", {
-            Parent = Popup,
-            PaddingLeft = UDim.new(0, 7),
-            PaddingRight = UDim.new(0, 7),
-            PaddingTop = UDim.new(0, 4),
-            PaddingBottom = UDim.new(0, 4),
-        });
-
-        -- SV Box (2D field)
-        local SVBox = Library.Create("Frame", {
-            Parent = Popup,
-            Size = UDim2.new(1, -30, 1, 0),
-            BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
-            ZIndex = ParentUI.ZIndex + 5,
-            ClipsDescendants = true,
-        });
-        Library:ApplyCorner(SVBox, 4);
-
-        -- White left-to-right gradient (saturation)
-        -- White left-to-right gradient (saturation)
-        local SatGrad = Library.Create("Frame", {
-            Parent = SVBox,
-            Size = UDim2.new(1, 0, 1, 0),
-            BackgroundColor3 = Color3.new(1, 1, 1),
-            ZIndex = ParentUI.ZIndex + 5,
-        });
-        Library.Create("UIGradient", {
-            Parent = SatGrad,
-            Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
-                ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
-            }),
-            Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 0),
-                NumberSequenceKeypoint.new(1, 1),
-            }),
-        });
-
-        -- Black top-to-bottom gradient (value)
-        local ValGrad = Library.Create("Frame", {
-            Parent = SVBox,
-            Size = UDim2.new(1, 0, 1, 0),
-            BackgroundColor3 = Color3.new(0, 0, 0),
-            ZIndex = ParentUI.ZIndex + 5,
-        });
-        Library.Create("UIGradient", {
-            Parent = ValGrad,
-            Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
-                ColorSequenceKeypoint.new(1, Color3.new(0, 0, 0)),
-            }),
-            Transparency = NumberSequence.new({
-                NumberSequenceKeypoint.new(0, 1),
-                NumberSequenceKeypoint.new(1, 0),
-            }),
-            Rotation = 90,
-        });
-
-        -- SV Cursor
-        local SVCursor = Library.Create("Frame", {
-            Parent = SVBox,
-            AnchorPoint = Vector2.new(.5, .5),
-            Position = UDim2.new(sat, 0, 1 - val, 0),
-            Size = UDim2.new(0, 8, 0, 8),
-            BackgroundColor3 = Color3.new(1, 1, 1),
-            ZIndex = ParentUI.ZIndex + 6,
-        });
-        Library:ApplyCorner(SVCursor, 100);
-        Library:ApplyStroke(SVCursor, "Background", 1, "Round");
-
-        -- Hue slider (vertical, right side)
-        local HueSlider = Library.Create("Frame", {
-            Parent = Popup,
-            AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, 0, 0, 0),
-            Size = UDim2.new(0, 22, 1, 0),
-            BackgroundColor3 = Color3.new(1, 1, 1),
-            ZIndex = ParentUI.ZIndex + 5,
-            ClipsDescendants = true,
-        });
-        Library:ApplyCorner(HueSlider, 4);
-
-        -- Rainbow gradient for hue
-        Library.Create("UIGradient", {
-            Parent = HueSlider,
-            Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0,    Color3.fromHSV(0, 1, 1)),
-                ColorSequenceKeypoint.new(0.17, Color3.fromHSV(0.17, 1, 1)),
-                ColorSequenceKeypoint.new(0.33, Color3.fromHSV(0.33, 1, 1)),
-                ColorSequenceKeypoint.new(0.5,  Color3.fromHSV(0.5, 1, 1)),
-                ColorSequenceKeypoint.new(0.67, Color3.fromHSV(0.67, 1, 1)),
-                ColorSequenceKeypoint.new(0.83, Color3.fromHSV(0.83, 1, 1)),
-                ColorSequenceKeypoint.new(1,    Color3.fromHSV(1, 1, 1)),
-            }),
-            Rotation = 90,
-        });
-
-        -- Hue cursor
-        local HueCursor = Library.Create("Frame", {
-            Parent = HueSlider,
-            AnchorPoint = Vector2.new(.5, .5),
-            Position = UDim2.new(.5, 0, hue, 0),
-            Size = UDim2.new(1, 0, 0, 4),
-            BackgroundColor3 = Color3.new(1, 1, 1),
-            ZIndex = ParentUI.ZIndex + 6,
-        });
-        Library:ApplyCorner(HueCursor, 2);
-
-        local function ApplyColor()
-            local color = Color3.fromHSV(hue, sat, val);
-            nself.Value = color;
-            Preview.BackgroundColor3 = color;
-            SVBox.BackgroundColor3 = Color3.fromHSV(hue, 1, 1);
-            SVCursor.Position = UDim2.new(sat, 0, 1 - val, 0);
-            HueCursor.Position = UDim2.new(.5, 0, hue, 0);
-
-            if nself.ThemeKey then
-                if not Library.Themes["Custom"] then
-                    Library.Themes["Custom"] = {};
-                    for k, v in pairs(Library.Themes["Default"]) do
-                        Library.Themes["Custom"][k] = v;
-                    end;
-                end;
-                Library.Themes["Custom"][nself.ThemeKey] = color;
-                Library.Theme = "Custom";
-            end;
-
-            task.spawn(nself.Callback, color);
-        end;
-
-        -- SV drag
-        local svDragging = false;
-        local SVClick = Library:ApplyClick(SVBox);
-        SVClick.ZIndex = ParentUI.ZIndex + 7;
-
-        SVClick.MouseButton1Down:Connect(function()
-            svDragging = true;
-            while svDragging and Popup.Visible do
-                local px = SVBox.AbsolutePosition.X;
-                local py = SVBox.AbsolutePosition.Y;
-                local sx = SVBox.AbsoluteSize.X;
-                local sy = SVBox.AbsoluteSize.Y;
-                sat = math.clamp((Mouse.X - px) / sx, 0, 1);
-                val = 1 - math.clamp((Mouse.Y - py) / sy, 0, 1);
-                ApplyColor();
-                RunService.Heartbeat:Wait();
-            end;
-            svDragging = false;
-        end);
-
-        SVClick.MouseButton1Up:Connect(function()
-            svDragging = false;
-        end);
-
-        UserInputService.InputEnded:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 then
-                svDragging = false;
-                hueDragging = false;
-            end;
-        end);
-
-        -- Hue drag
-        local hueDragging = false;
-        local HueClick = Library:ApplyClick(HueSlider);
-        HueClick.ZIndex = ParentUI.ZIndex + 7;
-
-        HueClick.MouseButton1Down:Connect(function()
-            hueDragging = true;
-            while hueDragging and Popup.Visible do
-                local py = HueSlider.AbsolutePosition.Y;
-                local sy = HueSlider.AbsoluteSize.Y;
-                hue = math.clamp((Mouse.Y - py) / sy, 0, 1);
-                ApplyColor();
-                RunService.Heartbeat:Wait();
-            end;
-            hueDragging = false;
-        end);
-
-        HueClick.MouseButton1Up:Connect(function()
-            hueDragging = false;
-        end);
-
-        UserInputService.InputEnded:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 then
-                hueDragging = false;
-                svDragging = false;
-            end;
-        end);
-
-        -- Functions
-        local function Update()
-            Title.Text = nself.Text;
-            Title.TextXAlignment = Enum.TextXAlignment.Left;
-            Preview.BackgroundColor3 = nself.Value;
-            if not isSetting then
-                self:AddContent(Background, nself.Text .. "_" .. (nself.Subtext or ""));
-            end;
-        end;
-
-        function nself:SetValue(color)
-            nself.Value = color;
-            hue, sat, val = Color3.toHSV(color);
-            ApplyColor();
-        end;
-
-        nself.Fire = function(self) task.spawn(self.Callback, self.Value); end;
-        nself.Load = function(self, Value)
-            if typeof(Value) == "Color3" then
-                nself:SetValue(Value);
-            end;
-        end;
-
-        Update();
-
-        local Click = Library:ApplyClick(Background);
-        local open = false;
-        Click.MouseButton1Up:Connect(function()
-            open = not open;
-            Popup.Visible = open;
-        end);
-
-        return nself;
-    end,
-};
-
--- Main
-local ScreenUI = Library.Create("ScreenGui", {
-    Parent = CoreGui,
-    ZIndexBehavior = Enum.ZIndexBehavior.Global,
-});
-
-getgenv().tslib = Library;
-Library.ScreenUI = ScreenUI;
-
-function Library:Notify(Message, Duration, Title)
-    if (not Message) or (not Library.ScreenUI) then return; end;
-
-    Duration = Duration or 7.5;
-    Title = Title or "Notification!";
-
-    local NotiUI;
-    if not getgenv().NotiUI then
-        NotiUI = Library.Create("Frame", {
-            Parent = Library.ScreenUI,
-            AnchorPoint = Vector2.new(1, 0),
-            BackgroundTransparency = 1,
-            Position = UDim2.new(1, 0, 0, 0),
-            Size = UDim2.new(0, 250, 1, 0),
-        });
-
-        Library:ApplyPadding(NotiUI, 5);
-        Library.Create("UIListLayout", {
-            Parent = NotiUI,
-            HorizontalAlignment = Enum.HorizontalAlignment.Center,
-            VerticalAlignment = Enum.VerticalAlignment.Bottom,
-            Padding = UDim.new(0, 5),
-        });
-    else
-        NotiUI = getgenv().NotiUI;
+    if nself.Flag then
+        Library.Created.Flags[nself.Flag] = nself;
     end;
 
-    local Fake = Library.Create("Frame", {
-        Parent = NotiUI,
+    local hue, sat, val = Color3.toHSV(nself.Value);
+
+    local Background = Library.Create("Frame", {
+        Parent = ParentUI,
+        Size = UDim2.new(1, 0, 0, 30),
         BackgroundTransparency = 1,
-        Size = UDim2.new(1, 0, 0, 20),
-        AutomaticSize = Enum.AutomaticSize.Y,
+        ZIndex = ParentUI.ZIndex,
     });
 
-    local NotiBack = Library.Create("Frame", {
-        Parent = Fake,
-        Position = UDim2.new(2, 0, 0, 0),
-        Size = UDim2.new(1, 0, 0, 20),
-        AutomaticSize = Enum.AutomaticSize.Y,
-    }, { BackgroundColor3 = "Background" });
-
-    Library:ApplyCorner(NotiBack, 5);
-    Library:ApplyPadding(NotiBack, 5);
-    Library:ApplyStroke(NotiBack, "Highlight", 1, "Round");
-
-    local TitleLabel = Library.Create("TextLabel", {
-        Parent = NotiBack,
-        AnchorPoint = Vector2.new(0, .75),
+    local Title = Library.Create("TextLabel", {
+        Parent = Background,
+        Size = UDim2.new(.75, 0, 1, 0),
         BackgroundTransparency = 1,
-        Size = UDim2.new(.5, 0, 0, 20),
-        TextSize = 20,
-        RichText = true,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Text = tostring(Title),
-    }, { TextColor3 = "Text", FontFace = "NotiFont" });
+        ZIndex = ParentUI.ZIndex,
+    }, { FontFace = "Font", TextColor3 = "Text" });
 
-    Library:ApplyStroke(TitleLabel, "Highlight", 1, "Round");
+    Library.Create("UIPadding", {
+        Parent = Title,
+        PaddingLeft = UDim.new(0, 7),
+    });
 
-    local Description = Library.Create("Frame", {
-        Parent = NotiBack,
-        AnchorPoint = Vector2.new(.5, 0),
+    local description = ui_text(Background, nself.Subtext, 0, 0, 0, 18, 14, "Subtext");
+    readable_row(Background, Title, description, 42, 0, isSetting);
+    function nself:ChangeSubtext(value)
+        nself.Subtext = value or "";
+        description.Text = nself.Subtext;
+    end;
+    local Preview = Library.Create("Frame", {
+        Parent = Background,
+        AnchorPoint = Vector2.new(1, .5),
+        Position = UDim2.new(1, 0, 0, 15),
+        Size = UDim2.new(0, 24, 0, 18),
+        BackgroundColor3 = nself.Value,
+        ZIndex = ParentUI.ZIndex,
+    });
+    Library:ApplyCorner(Preview, 4);
+    Library:ApplyStroke(Preview, "Accent1", 1, "Round");
+
+    local Popup = Library.Create("Frame", {
+        Parent = ParentUI,
+        Size = UDim2.new(1, 0, 0, 130),
         BackgroundTransparency = 1,
-        Position = UDim2.new(.5, 0, 0, 10),
-        Size = UDim2.new(.9, 0, 0, 20),
-        AutomaticSize = Enum.AutomaticSize.Y,
+        ZIndex = ParentUI.ZIndex + 5,
+        Visible = false,
     });
 
     Library.Create("UIPadding", {
-        Parent = Description,
-        PaddingBottom = UDim.new(0, 20),
+        Parent = Popup,
+        PaddingLeft = UDim.new(0, 7),
+        PaddingRight = UDim.new(0, 7),
+        PaddingTop = UDim.new(0, 4),
+        PaddingBottom = UDim.new(0, 4),
     });
 
-    Library.Create("TextLabel", {
-        Parent = Description,
-        BackgroundTransparency = 1,
-        Size = UDim2.new(.9, 0, 0, 20),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        TextSize = 12,
-        RichText = true,
-        Text = tostring(Message),
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextYAlignment = Enum.TextYAlignment.Top
-    }, { TextColor3 = "Text", FontFace = "Font" });
+    local SVBox = Library.Create("Frame", {
+        Parent = Popup,
+        Size = UDim2.new(1, -30, 1, 0),
+        BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
+        ZIndex = ParentUI.ZIndex + 5,
+        ClipsDescendants = true,
+    });
+    Library:ApplyCorner(SVBox, 4);
 
-    local DurationBar = Library.Create("Frame", {
-        Parent = NotiBack,
-        AnchorPoint = Vector2.new(.5, 1),
-        Position = UDim2.new(.5, 0, 1, -2),
-        Size = UDim2.new(.9, 0, 0, 5),
-    }, { BackgroundColor3 = "Background2" });
+local SatGrad = Library.Create("Frame", {
+    Parent = SVBox,
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundColor3 = Color3.new(1, 1, 1),
+    ZIndex = ParentUI.ZIndex + 5,
+});
+Library.Create("UIGradient", {
+    Parent = SatGrad,
+    Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+        ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
+    }),
+    Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0),
+        NumberSequenceKeypoint.new(1, 1),
+    }),
+});
 
-    Library:ApplyCorner(DurationBar, 100);
-    Library:ApplyStroke(DurationBar, "Highlight", 1, "Round");
+local ValGrad = Library.Create("Frame", {
+    Parent = SVBox,
+    Size = UDim2.new(1, 0, 1, 0),
+    BackgroundColor3 = Color3.new(0, 0, 0),
+    ZIndex = ParentUI.ZIndex + 5,
+});
+Library.Create("UIGradient", {
+    Parent = ValGrad,
+    Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.new(0, 0, 0)),
+        ColorSequenceKeypoint.new(1, Color3.new(0, 0, 0)),
+    }),
+    Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1),
+        NumberSequenceKeypoint.new(1, 0),
+    }),
+    Rotation = 90,
+});
 
-    local Fill = Library.Create("Frame", {
-        Parent = DurationBar,
-        Size = UDim2.new(1, 0, 1, 0)
-    }, { BackgroundColor3 = "Highlight" });
+    local SVCursor = Library.Create("Frame", {
+        Parent = SVBox,
+        AnchorPoint = Vector2.new(.5, .5),
+        Position = UDim2.new(sat, 0, 1 - val, 0),
+        Size = UDim2.new(0, 8, 0, 8),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        ZIndex = ParentUI.ZIndex + 6,
+    });
+    Library:ApplyCorner(SVCursor, 100);
+    Library:ApplyStroke(SVCursor, "Background", 1, "Round");
 
-    Library:ApplyCorner(Fill, 100);
+    local HueSlider = Library.Create("Frame", {
+        Parent = Popup,
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.new(0, 22, 1, 0),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        ZIndex = ParentUI.ZIndex + 5,
+        ClipsDescendants = true,
+    });
+    Library:ApplyCorner(HueSlider, 4);
 
-    local Click = Library:ApplyClick(NotiBack);
-    local Tween;
+    Library.Create("UIGradient", {
+        Parent = HueSlider,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0,    Color3.fromHSV(0, 1, 1)),
+            ColorSequenceKeypoint.new(0.17, Color3.fromHSV(0.17, 1, 1)),
+            ColorSequenceKeypoint.new(0.33, Color3.fromHSV(0.33, 1, 1)),
+            ColorSequenceKeypoint.new(0.5,  Color3.fromHSV(0.5, 1, 1)),
+            ColorSequenceKeypoint.new(0.67, Color3.fromHSV(0.67, 1, 1)),
+            ColorSequenceKeypoint.new(0.83, Color3.fromHSV(0.83, 1, 1)),
+            ColorSequenceKeypoint.new(1,    Color3.fromHSV(1, 1, 1)),
+        }),
+        Rotation = 90,
+    });
 
-    task.spawn(function()
-        TweenService:Create(NotiBack, TweenInfo.new(.5, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
-            { Position = UDim2.new(0, 0, 0, 0) }):Play();
+    local HueCursor = Library.Create("Frame", {
+        Parent = HueSlider,
+        AnchorPoint = Vector2.new(.5, .5),
+        Position = UDim2.new(.5, 0, hue, 0),
+        Size = UDim2.new(1, 0, 0, 4),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        ZIndex = ParentUI.ZIndex + 6,
+    });
+    Library:ApplyCorner(HueCursor, 2);
 
-        Tween = TweenService:Create(Fill, TweenInfo.new(Duration, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
-            { Size = UDim2.new(0, 0, 1, 0) });
-        Tween:Play();
-        Tween.Completed:Wait();
+    local function ApplyColor(silent)
+        local color = Color3.fromHSV(hue, sat, val);
+        nself.Value = color;
+        Preview.BackgroundColor3 = color;
+        SVBox.BackgroundColor3 = Color3.fromHSV(hue, 1, 1);
+        SVCursor.Position = UDim2.new(sat, 0, 1 - val, 0);
+        HueCursor.Position = UDim2.new(.5, 0, hue, 0);
 
-        TweenService:Create(NotiBack, TweenInfo.new(.5, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut),
-            { Position = UDim2.new(2, 0, 0, 0) }):Play();
+        if nself.ThemeKey then
+            if not Library.Themes["Custom"] then
+                Library.Themes["Custom"] = {};
+                for k, v in pairs(Library.Themes["Default"]) do
+                    Library.Themes["Custom"][k] = v;
+                end;
+            end;
+            Library.Themes["Custom"][nself.ThemeKey] = color;
+            Library.Theme = "Custom";
+        end;
+
+        if not silent then task.spawn(nself.Callback, color); end;
+    end;
+
+    local svDragging = false;
+    local SVClick = Library:ApplyClick(SVBox);
+    SVClick.ZIndex = ParentUI.ZIndex + 7;
+
+    SVClick.MouseButton1Down:Connect(function()
+        svDragging = true;
+        while not closed and svDragging and Popup.Visible do
+            local px = SVBox.AbsolutePosition.X;
+            local py = SVBox.AbsolutePosition.Y;
+            local sx = SVBox.AbsoluteSize.X;
+            local sy = SVBox.AbsoluteSize.Y;
+            sat = math.clamp((Mouse.X - px) / sx, 0, 1);
+            val = 1 - math.clamp((Mouse.Y - py) / sy, 0, 1);
+            ApplyColor();
+            RunService.Heartbeat:Wait();
+        end;
+        svDragging = false;
     end);
 
+    SVClick.MouseButton1Up:Connect(function()
+        svDragging = false;
+    end);
+
+    listen(UserInputService.InputEnded, function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 then
+            svDragging = false;
+            hueDragging = false;
+        end;
+    end);
+
+    local hueDragging = false;
+    local HueClick = Library:ApplyClick(HueSlider);
+    HueClick.ZIndex = ParentUI.ZIndex + 7;
+
+    HueClick.MouseButton1Down:Connect(function()
+        hueDragging = true;
+        while not closed and hueDragging and Popup.Visible do
+            local py = HueSlider.AbsolutePosition.Y;
+            local sy = HueSlider.AbsoluteSize.Y;
+            hue = math.clamp((Mouse.Y - py) / sy, 0, 1);
+            ApplyColor();
+            RunService.Heartbeat:Wait();
+        end;
+        hueDragging = false;
+    end);
+
+    HueClick.MouseButton1Up:Connect(function()
+        hueDragging = false;
+    end);
+
+    listen(UserInputService.InputEnded, function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 then
+            hueDragging = false;
+            svDragging = false;
+        end;
+    end);
+
+    local function Update()
+        Title.Text = nself.Text;
+        Title.TextXAlignment = Enum.TextXAlignment.Left;
+        Preview.BackgroundColor3 = nself.Value;
+        if not isSetting then
+            self:AddContent(Background, nself.Text .. "_" .. (nself.Subtext or ""));
+        end;
+    end;
+
+    function nself:SetValue(color, silent)
+        nself.Value = color;
+        hue, sat, val = Color3.toHSV(color);
+        ApplyColor(silent);
+    end;
+
+    nself.Fire = function(self) task.spawn(self.Callback, self.Value); end;
+    nself.Load = function(self, Value)
+        if typeof(Value) == "Color3" then
+            nself:SetValue(Value);
+        end;
+    end;
+
+    Update();
+
+    local Click = Library:ApplyClick(Background);
+    local open = false;
     Click.MouseButton1Up:Connect(function()
-        if Tween then Tween:Cancel(); end;
+        open = not open;
+        Popup.Visible = open;
     end);
 
-    getgenv().NotiUI = NotiUI;
+    return nself;
+end,
+};
+
+for name, factory in pairs(widgets) do SubFunctions[name] = factory; end;
+
+local ScreenUI = Library.Create("ScreenGui", {
+    ZIndexBehavior = Enum.ZIndexBehavior.Global,
+});
+ScreenUI.Parent = game:GetService("CoreGui");
+
+getgenv().tslib = Library;
+Library.ScreenUI = ScreenUI;
+Library.Setup = Setup;
+
+local notice_id = 0;
+local notices = {};
+
+function Library:Notify(message, duration, title)
+    if closed or not message then return; end;
+    duration = math.clamp(tonumber(duration) or 5, .5, 120);
+    notice_id += 1;
+    if not self.NotiUI then
+        self.NotiUI = Library.Create("Frame", {
+            Parent = self.ScreenUI, AnchorPoint = Vector2.new(1, 1),
+            Position = UDim2.new(1, -18, 1, -18), Size = UDim2.new(1, -36, 1, -36),
+            BackgroundTransparency = 1, ZIndex = 3000,
+        });
+        Library.Create("UISizeConstraint", { Parent = self.NotiUI, MaxSize = Vector2.new(322, 4096) });
+        Library.Create("UIListLayout", {
+            Parent = self.NotiUI, VerticalAlignment = Enum.VerticalAlignment.Bottom,
+            SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 9),
+        });
+    end;
+    local slot = Library.Create("Frame", {
+        Parent = self.NotiUI, Size = UDim2.new(1, 0, 0, 86), BackgroundTransparency = 1,
+        LayoutOrder = notice_id, ZIndex = 3001,
+    });
+    local card = Library.Create("Frame", {
+        Parent = slot, Position = UDim2.new(1, 32, 0, 0), Size = UDim2.fromScale(1, 1),
+        ZIndex = 3002, BackgroundTransparency = .03,
+    }, { BackgroundColor3 = "Background" });
+    Library:ApplyCorner(card, 13);
+    Library:ApplyStroke(card, "Accent1", 1, "Round");
+    local badge = Library.Create("Frame", {
+        Parent = card, Position = UDim2.fromOffset(14, 14), Size = UDim2.fromOffset(29, 29),
+        BackgroundTransparency = .82, ZIndex = 3003,
+    }, { BackgroundColor3 = "Highlight" });
+    Library:ApplyCorner(badge, 9);
+    local mark = ui_text(badge, "B", 0, 0, 0, 29, 16, "Highlight");
+    mark.TextXAlignment = Enum.TextXAlignment.Center;
+    Library:Register(mark, { FontFace = "NotiFont" });
+    local heading = ui_text(card, tostring(title or "Buried"), 54, 11, -90, 20, 14, "Text");
+    Library:Register(heading, { FontFace = "NotiFont" });
+    local body = ui_text(card, tostring(message), 54, 33, -68, 34, 13, "Subtext");
+    body.TextWrapped = true;
+    body.TextYAlignment = Enum.TextYAlignment.Top;
+    local cross = ui_text(card, "×", 0, 0, 0, 22, 18, "Subtext");
+    cross.Position = UDim2.new(1, -26, 0, 9);
+    cross.Size = UDim2.fromOffset(20, 22);
+    local rail = Library.Create("Frame", {
+        Parent = card, Position = UDim2.new(0, 14, 1, -11), Size = UDim2.new(1, -28, 0, 3),
+        ZIndex = 3003,
+    }, { BackgroundColor3 = "Tone" });
+    Library:ApplyCorner(rail, 2);
+    local fill = Library.Create("Frame", {
+        Parent = rail, Size = UDim2.fromScale(1, 1), ZIndex = 3004,
+    }, { BackgroundColor3 = "Highlight" });
+    Library:ApplyCorner(fill, 2);
+    local click = Library:ApplyClick(card);
+    click.ZIndex = 3006;
+    local timer = TweenService:Create(fill, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = UDim2.fromScale(0, 1) });
+    local dismissed = false;
+    local function dismiss()
+        if dismissed then return; end;
+        dismissed = true;
+        local index = table.find(notices, dismiss);
+        if index then table.remove(notices, index); end;
+        timer:Cancel();
+        if closed then return; end;
+        if Library.reduced_motion then slot:Destroy(); return; end;
+        local leave = TweenService:Create(card, TweenInfo.new(.21, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+            Position = UDim2.new(1, 32, 0, 0),
+        });
+        leave.Completed:Once(function() slot:Destroy(); end);
+        leave:Play();
+    end;
+    table.insert(notices, dismiss);
+    if #notices > 4 then notices[1](); end;
+    click.Activated:Connect(dismiss);
+    click.MouseEnter:Connect(function() if not dismissed then timer:Pause(); end; end);
+    click.MouseLeave:Connect(function() if not dismissed then timer:Play(); end; end);
+    timer.Completed:Once(function(state)
+        if state == Enum.PlaybackState.Completed then dismiss(); end;
+    end);
+    motion(card, TweenInfo.new(.32, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Position = UDim2.fromScale(0, 0),
+    });
+    timer:Play();
+    return { Dismiss = dismiss };
 end;
 
+local subwindows = {};
 function Library:CreateSubWindow(INFO)
     local Settings = { isSetting = true };
     INFO = INFO or {};
 
-    Title = INFO.Title or "";
-    Size = INFO.Size or UDim2.new(0, 150, 0, 125);
-    Position = INFO.Position or UDim2.new(.25, 0, .25, 0);
-    Draggable = INFO.Draggable or false;
+    local Title = INFO.Title or "";
+    local Size = INFO.Size or UDim2.new(0, 150, 0, 125);
+    local Position = INFO.Position or UDim2.new(.25, 0, .25, 0);
+    local Draggable = INFO.Draggable or false;
 
     local Background = Library.Create("Frame", {
         Parent = Library.ScreenUI,
@@ -2586,7 +2710,7 @@ function Library:CreateSubWindow(INFO)
         AnchorPoint = Vector2.new(0, 1),
         AutomaticCanvasSize = Enum.AutomaticSize.Y,
         CanvasSize = UDim2.new(0, 0, 0, 0),
-        ScrollBarThickness = 1,
+        ScrollBarThickness = 0,
         ZIndex = 999,
         BackgroundTransparency = 1,
     });
@@ -2595,7 +2719,6 @@ function Library:CreateSubWindow(INFO)
         Library:MakeDraggable(Top, Background);
     end;
 
-    Library:ApplyTextSize(Label, 16);
     Library:ApplyCorner(Settings.UI, 4);
     Library:ApplyStroke(Settings.UI, "Accent1", 1, "Round");
     Library:ApplyPadding(Settings.UI, 7);
@@ -2608,8 +2731,17 @@ function Library:CreateSubWindow(INFO)
         Background.Position = nPos or Background.Position;
     end;
 
+    -- INFO.KeepVisible: stay on screen while the main UI is hidden
+    local wanted = false;
+    local function apply()
+        Background.Visible = wanted and (INFO.KeepVisible == true or not Library.main_hidden);
+    end;
+    subwindows[Background] = apply;
+    Background.Destroying:Connect(function() subwindows[Background] = nil; end);
+
     Settings.Visibility = function(nv)
-        Background.Visible = nv
+        wanted = nv == true;
+        apply();
     end;
 
     Settings.Destroy = function(...)
@@ -2617,20 +2749,225 @@ function Library:CreateSubWindow(INFO)
         Settings = {};
     end;
 
-
     setmetatable(Settings, { __index = SubFunctions })
     return Settings;
 end;
 
-local MinSize, MaxSize = UDim2.new(0, 750, 0, 50), UDim2.new(0, 750, 0, 500);
+Library.Name = "Buried";
+local library = Library;
+local rgb = Color3.fromRGB;
+local scale = UDim2.fromScale;
+local offset = UDim2.fromOffset;
+local center = Vector2.new(.5, .5);
+local tween_service = game:GetService("TweenService");
+local screen = library.ScreenUI;
+local white = rgb(255, 250, 246);
+
+local bold = Enum.Font.GothamBold;
+
+local function make(class, parent, props)
+    local obj = Instance.new(class);
+    for key, value in pairs(props) do
+        obj[key] = value;
+    end;
+    obj.Parent = parent;
+    return obj;
+end;
+
+local function animate(obj, duration, props)
+    return motion(obj, TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), props);
+end;
+
+local function pane(parent, pos, size, color, alpha, z, radius)
+    local frame = make("Frame", parent, {
+        Position = pos, Size = size, BackgroundColor3 = color,
+        BackgroundTransparency = alpha, ZIndex = z, BorderSizePixel = 0,
+    });
+    if radius then
+        make("UICorner", frame, { CornerRadius = UDim.new(0, radius) });
+    end;
+    return frame;
+end;
+
+local function caption(parent, text, pos, size, color, pixels, z)
+    return make("TextLabel", parent, {
+        Text = text, Font = bold, TextSize = pixels, TextColor3 = color,
+        Position = pos, Size = size, ZIndex = z, BackgroundTransparency = 1,
+    });
+end;
+
+local function gradient(parent, a, b, angle)
+    return make("UIGradient", parent, { Color = ColorSequence.new(a, b), Rotation = angle });
+end;
+
+local function ring(parent, color, thickness, alpha)
+    return make("UIStroke", parent, { Color = color, Thickness = thickness, Transparency = alpha });
+end;
+
+local function add_theme(name, colors)
+    local palette = table.clone(library.Themes.Default);
+    for i, key in ipairs({ "Background", "Background2", "Tone", "Accent1", "Highlight", "Hover", "Selected", "Title", "Text", "Subtext", "Icons" }) do
+        palette[key] = Color3.fromHex(colors[i]);
+    end;
+    palette.Font = Font.fromEnum(Enum.Font.GothamMedium);
+    library.Themes[name] = palette;
+end;
+
+add_theme("Crystal", { "12152A", "292D48", "363C60", "666994", "C4B4FF", "988AEE", "B4A0FF", "E2DCFF", "F5F5FF", "BCC2DC", "DDD9FF" });
+
+style_element = function(class, props, bindings, obj)
+    if class == "UIStroke" then
+        obj.Transparency = .36;
+    elseif class == "Frame" and bindings and bindings.BackgroundColor3 == "Background2" then
+        if props.Size == UDim2.new(1, 0, 0, 35) and props.Parent:IsA("ScrollingFrame") then
+
+            obj.Size = UDim2.new(1, 0, 0, 40);
+        elseif obj.BackgroundTransparency == 0 then
+            obj.BackgroundTransparency = props.AutomaticSize and .24 or .11;
+            gradient(obj, white, rgb(192, 202, 228), 35);
+        end;
+    elseif class == "TextLabel" and bindings and bindings.TextColor3 == "Title" then
+        obj.Size = UDim2.new(.72, 0, 0, 34);
+        obj.Position = scale(.5, .44);
+        library:Register(obj, { FontFace = "NotiFont" });
+    elseif class == "TextButton" and props.Parent:IsA("Frame") then
+        local holder = props.Parent;
+        if holder.BackgroundTransparency < 1 and holder.Size.Y.Offset >= 20 then
+            local alpha = holder.BackgroundTransparency;
+            obj.MouseEnter:Connect(function()
+                animate(holder, .16, { BackgroundTransparency = .36 });
+            end);
+            obj.MouseLeave:Connect(function()
+                animate(holder, .2, { BackgroundTransparency = alpha });
+            end);
+            obj.MouseButton1Down:Connect(function()
+                animate(holder, .09, { BackgroundTransparency = .6 });
+            end);
+            obj.MouseButton1Up:Connect(function()
+                animate(holder, .14, { BackgroundTransparency = alpha });
+            end);
+        end;
+    end;
+    if class == "TextBox" then
+        obj.RichText = false;
+        obj.PlaceholderColor3 = rgb(175, 177, 200);
+        local field = obj.Parent:FindFirstChildOfClass("UIStroke");
+        if field then
+            obj.Focused:Connect(function()
+                library:Register(field, { Color = "Highlight" });
+                animate(field, .16, { Thickness = 1.6, Transparency = .05 });
+            end);
+            obj.FocusLost:Connect(function()
+                library:Register(field, { Color = "Accent1" });
+                animate(field, .18, { Thickness = 1, Transparency = .36 });
+            end);
+        end;
+    elseif class == "ScrollingFrame" then
+        obj.ScrollBarThickness = 0;
+        obj.ScrollBarImageTransparency = 1;
+    elseif class == "Frame" and props.Parent and props.Parent:IsA("Frame") and props.Parent.AutomaticSize == Enum.AutomaticSize.Y and props.Parent:FindFirstChildOfClass("UIPadding") then
+        if obj.Size == UDim2.new(1, 0, 0, 25) and bindings and bindings.BackgroundColor3 == "Background2" then
+            obj.Size = UDim2.new(1, 0, 0, 32);
+            library:Register(obj, { BackgroundColor3 = "Tone" });
+        elseif obj.Size == UDim2.new(1, 0, 0, 30) then
+            obj.Size = UDim2.new(1, 0, 0, 32);
+        end;
+    elseif class == "TextLabel" and props.LayoutOrder == -1 and props.TextXAlignment == Enum.TextXAlignment.Left then
+        library:Register(obj, { FontFace = "NotiFont", TextColor3 = "Title" });
+    elseif class == "TextLabel" and props.Text == "None" and props.ClipsDescendants then
+        obj.TextTruncate = Enum.TextTruncate.AtEnd;
+        obj.TextSize = 12;
+    end;
+end;
+
+local function clean_title(raw)
+    if type(raw) ~= "string" or not utf8.len(raw) then return ""; end;
+    local text = raw:gsub("［", "["):gsub("］", "]"):gsub("【", "["):gsub("】", "]");
+    text = text:gsub("%b[]", " "):gsub("[%[%]]", " ");
+    text = text:gsub("[0-9#*]️⃣", " "):gsub("[0-9#*]⃣", " ");
+    local parts = {};
+    for _, c in utf8.codes(text) do
+        if c == 0xFE0F or c == 0xFE0E or c == 0x200D or c == 0x20E3
+            or (c >= 0xE0020 and c <= 0xE007F) then
+            continue;
+        end;
+        if (c >= 0x1F000 and c <= 0x1FAFF) or (c >= 0x2600 and c <= 0x27BF)
+            or (c >= 0x2B00 and c <= 0x2BFF) or (c >= 0x23E9 and c <= 0x23FF)
+            or (c >= 0x2194 and c <= 0x2199) or (c >= 0x25AA and c <= 0x25FF)
+            or c == 0x231A or c == 0x231B or c == 0x23F0 or c == 0x2122 or c == 0xA9
+            or c == 0xAE or c == 0xA0 or c == 0x200B or c == 0x3000 then
+            table.insert(parts, " ");
+        else
+            table.insert(parts, utf8.char(c));
+        end;
+    end;
+    local name = table.concat(parts):gsub("%s+", " "):gsub("^[%s|%-:]+", ""):gsub("[%s|%-:]+$", "");
+    name = name:gsub("^•%s*", ""):gsub("%s*•$", "");
+    return name:upper();
+end;
+
+local function game_title()
+    if game.GameId and game.GameId > 0 then
+        local ok, name = pcall(function()
+            local url = "https://games.roblox.com/v1/games?universeIds=" .. tostring(game.GameId);
+            local data = game:GetService("HttpService"):JSONDecode(game:HttpGet(url));
+            return clean_title(data.data[1].name);
+        end);
+        if ok and name ~= "" then return name; end;
+    end;
+    if game.PlaceId and game.PlaceId > 0 then
+        local ok, name = pcall(function()
+            return clean_title(game:GetService("MarketplaceService"):GetProductInfoAsync(game.PlaceId, Enum.InfoType.Asset).Name);
+        end);
+        if ok and name ~= "" then return name; end;
+    end;
+    return "ROBLOX";
+end;
+
+
 function Library:CreateWindow(WINFO)
     local Window = WINFO or {};
-    Window.Title = Window.Title or "Window";
+    Window.Title = Window.Title or "Buried";
     Window.Icon = Window.Icon or nil;
-    -- Window.Icon = { Image, Size } ; ImageID, UDim2 | Having a image will replace the title
 
+    local size = Window.Size or Vector2.new(860, 580);
+    local width = math.clamp(math.floor(size.X), 520, 1600);
+    local height = math.clamp(math.floor(size.Y), 420, 1100);
+    local MaxSize = offset(width, height);
+    local MinSize = offset(width, 50);
+    local maid = { GiveTask = function(_, connection) return track(connection); end };
+    Library.Theme = Window.Theme or "Default";
+    Window.rows = {};
+    local previous_cap;
+    local function update_cap(enabled)
+        if type(setfpscap) ~= "function" then return; end;
+        if enabled and previous_cap == nil then
+            local cap = getfpscap and getfpscap();
+            if cap and cap > 0 and cap < 2000 then
+                local applied, result = pcall(setfpscap, 2000);
+                if applied and result ~= false then previous_cap = cap; end;
+            end;
+        elseif not enabled and previous_cap ~= nil then
+            local current = getfpscap and getfpscap();
+            if current == nil or current == 2000 then
+                local restored, result = pcall(setfpscap, previous_cap);
+                if not restored or result == false then warn("Buried could not restore FPS cap"); return; end;
+            end;
+            previous_cap = nil;
+        end;
+    end;
+    function Window:SetPerformanceMode(value)
+        self.PerformanceMode = value == true;
+        Library.reduced_motion = self.PerformanceMode;
+        update_cap(self.PerformanceMode);
+        if self.effects then self.effects.Visible = not self.PerformanceMode; end;
+    end;
+    Window:SetPerformanceMode(Window.PerformanceMode);
     local Background = Library.Create("Frame", {
         Parent = ScreenUI,
+        Visible = false,
+        BackgroundTransparency = math.clamp(Window.Transparency or .16, 0, 1),
+        ZIndex = -6,
         Position = UDim2.new(0, 0, .1, 0),
         Size = MaxSize,
     }, { BackgroundColor3 = "Background" });
@@ -2641,24 +2978,25 @@ function Library:CreateWindow(WINFO)
         BackgroundTransparency = 1,
     });
 
-
     Library:MakeDraggable(DragUI, Background);
     Library:ApplyShadow(Background);
-    Library:ApplyCorner(Background, 6);
+    Library:ApplyCorner(Background, 9);
+    gradient(Background, white, rgb(180, 193, 225), 62);
+    ring(Background, white, 1.3, .64);
 
     Library.Create("Frame", {
         Parent = Background,
         AnchorPoint = Vector2.new(0, .5),
         Position = UDim2.new(.27, 0, .5, 0),
         Size = UDim2.new(0, 1, 1, 0),
-    }, { BackgroundColor3 = "Accent1" }); -- Vertical Line
+    }, { BackgroundColor3 = "Accent1" });
 
     local HoriLine = Library.Create("Frame", {
         Parent = Background,
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, 0, .11, 0),
         Size = UDim2.new(.73, 0, 0, 1),
-    }, { BackgroundColor3 = "Accent1" }); -- Horizontal Line
+    }, { BackgroundColor3 = "Accent1" });
 
     local Left = Library.Create("Frame", {
         Parent = Background,
@@ -2688,6 +3026,16 @@ function Library:CreateWindow(WINFO)
         ScrollBarThickness = 0,
     });
 
+    if Window.BuildId then
+        TabsHolder.Size = UDim2.new(1, 0, 1, -38);
+        local footer = caption(LeftBottom, "Build  " .. Window.BuildId, UDim2.new(0, 16, 1, -36), UDim2.new(1, -20, 0, 28), white, 13, 8);
+        footer.TextXAlignment = Enum.TextXAlignment.Left;
+        footer.TextTruncate = Enum.TextTruncate.AtEnd;
+        library:Register(footer, { TextColor3 = "Subtext" });
+        local divider = pane(LeftBottom, UDim2.new(0, 13, 1, -39), UDim2.new(1, -26, 0, 1), white, .4, 7);
+        library:Register(divider, { BackgroundColor3 = "Accent1" });
+    end;
+
     Library.Create("UIPadding", {
         Parent = TabsHolder,
         PaddingLeft = UDim.new(0, 10),
@@ -2701,49 +3049,6 @@ function Library:CreateWindow(WINFO)
         HorizontalAlignment = Enum.HorizontalAlignment.Center,
         SortOrder = Enum.SortOrder.LayoutOrder,
     });
-
-    local SearchFrame = Library.Create("Frame", {
-        Parent = LeftBottom,
-        AnchorPoint = Vector2.new(.5, 1),
-        Position = UDim2.new(.5, 0, 1, -10),
-        Size = UDim2.new(.8, 0, .1, 0)
-
-    }, { BackgroundColor3 = "Background" });
-
-    Library:ApplyCorner(SearchFrame, 4);
-    Library:ApplyStroke(SearchFrame, "Accent1", 1, "Round");
-
-    Library:ApplyRatio(Library.Create("ImageLabel", {
-        Parent = SearchFrame,
-        AnchorPoint = Vector2.new(1, .5),
-        BackgroundTransparency = 1,
-        Position = UDim2.new(1, -5, .5, 0),
-        Size = UDim2.new(.12, 0, .5, 0),
-        Image = "rbxassetid://117458905054064"
-    }, { ImageColor3 = "Highlight" }));
-
-    local SearchBox = Library.Create("TextBox", {
-        Parent = SearchFrame,
-        BackgroundTransparency = 1,
-        Size = UDim2.new(.8, 0, 1, 0),
-        Text = "",
-        PlaceholderText = "Search",
-        TextXAlignment = Enum.TextXAlignment.Left,
-    }, { FontFace = "Font", TextColor3 = "Text" })
-
-    SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-        for _, v in pairs(Library.Created.Sections) do
-            v:Search(SearchBox.Text)
-        end
-    end);
-
-    Library.Create("UIPadding", {
-        Parent = SearchBox,
-        PaddingLeft = UDim.new(0, 7),
-        PaddingRight = UDim.new(0, 7),
-    })
-
-    Library:ApplyTextSize(SearchBox, 12);
 
     local Right = Library.Create("Frame", {
         Parent = Background,
@@ -2764,7 +3069,8 @@ function Library:CreateWindow(WINFO)
         AnchorPoint = Vector2.new(1, 0),
         BackgroundTransparency = 1,
         Position = UDim2.new(1, 0, 0, 0),
-        Size = UDim2.new(.2, 0, 1, 0),
+        Size = UDim2.new(0, 164, 1, 0),
+        ZIndex = 10,
     });
 
     Library.Create("UIListLayout", {
@@ -2773,31 +3079,33 @@ function Library:CreateWindow(WINFO)
         HorizontalAlignment = Enum.HorizontalAlignment.Right,
         VerticalAlignment = Enum.VerticalAlignment.Center,
         SortOrder = Enum.SortOrder.LayoutOrder,
-        Padding = UDim.new(0, 10),
-    })
+        Padding = UDim.new(0, 8),
+    });
 
     Library.Create("UIPadding", {
         Parent = NavButtons,
         PaddingRight = UDim.new(0, 10)
     });
 
-    local NavClose = Library.Create("ImageButton", {
-        Parent = NavButtons,
-        AnchorPoint = Vector2.new(0, .5),
-        BackgroundTransparency = 1,
-        LayoutOrder = 2,
-        Size = UDim2.new(0, 16, 0, 16),
-        Image = "rbxassetid://80084831701712",
-    }, { ImageColor3 = "Icons" });
-
-    local NavMini = Library.Create("ImageButton", {
-        Parent = NavButtons,
-        AnchorPoint = Vector2.new(0, .5),
-        BackgroundTransparency = 1,
-        LayoutOrder = 0,
-        Size = UDim2.new(0, 16, 0, 16),
-        Image = "rbxassetid://73066567788933",
-    }, { ImageColor3 = "Icons" });
+    local function icon_button(order)
+        return Library.Create("TextButton", {
+            Parent = NavButtons, LayoutOrder = order, Text = "", AutoButtonColor = false,
+            BackgroundTransparency = 1, Size = offset(24, 32), ZIndex = 12,
+        });
+    end;
+    local function icon_line(parent, rotation)
+        return Library.Create("Frame", {
+            Parent = parent, AnchorPoint = Vector2.new(.5, .5), Position = scale(.5, .5),
+            Size = offset(16, 2), Rotation = rotation, BorderSizePixel = 0, ZIndex = 13,
+        }, { BackgroundColor3 = "Icons" });
+    end;
+    local close_button = icon_button(2);
+    icon_line(close_button, 45);
+    icon_line(close_button, -45);
+    local minimize_button = icon_button(0);
+    icon_line(minimize_button, 0);
+    local restore_line = icon_line(minimize_button, 90);
+    restore_line.Visible = false;
 
     local RightBottom = Library.Create("Frame", {
         Parent = Right,
@@ -2810,65 +3118,87 @@ function Library:CreateWindow(WINFO)
     Library:ApplyPadding(RightBottom, 10);
 
     function Window:Visibility(Value)
-        Value = (Value ~= nil and Value) or not ScreenUI.Enabled;
-        ScreenUI.Enabled = Value;
+        if Window.HideTooltip then Window.HideTooltip(); end;
+        dismiss_popup();
+        if Value == nil then Value = not (ScreenUI.Enabled and Background.Visible); end;
+        if not Value and Window.CloseSearch then Window:CloseSearch(); end;
+        Background.Visible = Value;
+        Library.main_hidden = not Value;
+        -- subwindows share ScreenUI, so it stays enabled while a KeepVisible one is open
+        local keep = false;
+        for frame, apply in pairs(subwindows) do
+            apply();
+            keep = keep or frame.Visible;
+        end;
+        ScreenUI.Enabled = Value or keep;
     end;
 
     local Minimized, MiniDB = false, false;
-    NavClose.MouseButton1Up:Connect(Build(Window.Visibility, Window));
-    NavMini.MouseButton1Up:Connect(function()
+    local toggle_search;
+    close_button.Activated:Connect(function() Window:Visibility(false); end);
+    function Window:Minimize(value)
+        if Window.HideTooltip then Window.HideTooltip(); end;
+        dismiss_popup();
+        if value ~= nil and value == Minimized then return; end;
         if MiniDB then return; end;
+        if toggle_search then toggle_search(false); end;
         MiniDB = true;
         Minimized = not Minimized;
         local TweenInfo = TweenInfo.new(.5, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut);
 
         if Minimized then
-            NavMini.Image = "rbxassetid://116599003372689"; -- Restore icon
+            restore_line.Visible = true;
             LeftBottom.Visible = false;
             RightBottom.Visible = false;
             HoriLine.Visible = false;
 
             DragUI.Size = UDim2.new(1, 0, 1, 0);
-            TweenService:Create(LeftTop, TweenInfo, { Size = UDim2.new(1, 0, 0, MinSize.Y.Offset) }):Play();
-            TweenService:Create(RightTop, TweenInfo, { Size = UDim2.new(1, 0, 0, MinSize.Y.Offset) }):Play();
-            TweenService:Create(Background, TweenInfo, { Size = MinSize }):Play();
+            motion(LeftTop, TweenInfo, { Size = UDim2.new(1, 0, 0, MinSize.Y.Offset) });
+            motion(RightTop, TweenInfo, { Size = UDim2.new(1, 0, 0, MinSize.Y.Offset) });
+            motion(Background, TweenInfo, { Size = MinSize });
         else
-            NavMini.Image = "rbxassetid://73066567788933"; -- Mini icon
+            restore_line.Visible = false;
 
             HoriLine.Visible = true;
             DragUI.Size = UDim2.new(1, 0, .11, 0);
-            TweenService:Create(LeftTop, TweenInfo, { Size = UDim2.new(1, 0, 0.22, 0) }):Play();
-            TweenService:Create(RightTop, TweenInfo, { Size = UDim2.new(1, 0, 0.11, 0) }):Play();
-            local Tween = TweenService:Create(Background, TweenInfo, { Size = MaxSize });
-            Tween:Play();
-            Tween.Completed:Wait();
+            motion(LeftTop, TweenInfo, { Size = UDim2.new(1, 0, 0, 84) });
+            motion(RightTop, TweenInfo, { Size = UDim2.new(1, 0, 0.11, 0) });
+            local tween = motion(Background, TweenInfo, { Size = MaxSize });
+            if tween then tween.Completed:Wait(); end;
 
             LeftBottom.Visible = true;
             RightBottom.Visible = true;
         end;
 
-        task.wait(.1);
+        if not Window.PerformanceMode then task.wait(.1); end;
         MiniDB = false;
-    end);
+    end;
+    minimize_button.Activated:Connect(function() Window:Minimize(); end);
 
     function Window:Exit()
-        ScreenUI:Destroy();
-
-        if Library.Destroy then
-            Library.Destroy();
+        update_cap(false);
+        dismiss_popup();
+        if closed then return; end;
+        closed = true;
+        for connection in pairs(connections) do
+            pcall(function() connection:Disconnect(); end);
         end;
-
-        if Library.Maid then 
-            Library.Maid:DoCleaning();
-        end;
-
-        for _, n in pairs(Library.Created) do
-            for __, v in pairs(n) do
-                if v.Unload then
-                    v:Unload();
+        table.clear(connections);
+        local unloaded = {};
+        for _, group in pairs(Library.Created) do
+            for _, item in pairs(group) do
+                if item.Unload and not unloaded[item] then
+                    unloaded[item] = true;
+                    pcall(item.Unload, item);
                 end;
             end;
         end;
+        for obj in pairs(Library.Cache) do Library:Unregister(obj); end;
+        while #notices > 0 do notices[1](); end;
+        Library.NotiUI = nil;
+        ScreenUI:Destroy();
+        for _, group in pairs(Library.Created) do table.clear(group); end;
+        if getgenv().tslib == Library then getgenv().tslib = nil; end;
     end;
 
     if Window.Icon then
@@ -2894,6 +3224,221 @@ function Library:CreateWindow(WINFO)
         }, { FontFace = "Font", TextColor3 = "Title" }));
     end;
 
+    local root = Background;
+    Window.Root = root;
+    Library.WindowRoot = root;
+    local canvas = pane(root, scale(0, 0), scale(1, 1), white, 1, -5);
+    canvas.ClipsDescendants = true;
+    Window.effects = canvas;
+    canvas.Visible = not Window.PerformanceMode;
+    local sidebar = pane(canvas, offset(3, 3), UDim2.new(.27, -6, 1, -6), white, .951, -4, 15);
+    gradient(sidebar, white, rgb(142, 135, 174), 82);
+    for i = 0, 6 do
+        local shard = pane(canvas, offset(115 * i, -180), offset(i % 2 == 0 and 80 or 2, 900), white, .977, -4);
+        shard.Rotation = 28;
+    end;
+    if Window.AutoGameTitle then Window.Subtitle = "…"; end;
+    local subtitle = caption(root, Window.Subtitle or "", scale(0, .146), scale(.27, .032), white, 14, 2);
+    subtitle.TextWrapped = true;
+    subtitle.AutoLocalize = false;
+    subtitle.TextTruncate = Enum.TextTruncate.AtEnd;
+    library:Register(subtitle, { TextColor3 = "Highlight" });
+    local heading = caption(root, "", UDim2.new(.27, 22, 0, 0), UDim2.new(.73, -195, .11, 0), white, 19, 2);
+    heading.TextTruncate = Enum.TextTruncate.AtEnd;
+    heading.TextXAlignment = Enum.TextXAlignment.Left;
+    library:Register(heading, { TextColor3 = "Text" });
+
+    local function tool_button(order)
+        return make("TextButton", NavButtons, {
+            LayoutOrder = order, Size = offset(32, 34), BackgroundTransparency = 1,
+            AutoButtonColor = false, Text = "", ZIndex = 12,
+        });
+    end;
+    local search_button = tool_button(-1);
+    local lens = pane(search_button, offset(8, 9), offset(12, 12), white, 1, 13, 6);
+    local rim = ring(lens, white, 1.6, .18);
+    local handle = pane(search_button, offset(17, 21), offset(7, 2), white, .18, 13, 1);
+    handle.Rotation = 45;
+    local searching = false;
+    local hovering = false;
+    local function tint_search()
+        local key = "Icons";
+        rim.Transparency = (searching or hovering) and 0 or .18;
+        handle.BackgroundTransparency = rim.Transparency;
+        library:Register(rim, { Color = key }, .15);
+        library:Register(handle, { BackgroundColor3 = key }, .15);
+    end;
+    tint_search();
+    search_button.MouseEnter:Connect(function() hovering = true; tint_search(); end);
+    search_button.MouseLeave:Connect(function() hovering = false; tint_search(); end);
+    local search_frame = pane(RightTop, UDim2.new(1, -158, .5, 0), offset(0, 34), white, 1, 10);
+    search_frame.AnchorPoint = Vector2.new(1, .5);
+    search_frame.Visible = false;
+    search_frame.ClipsDescendants = true;
+    local line = pane(search_frame, offset(0, 32), UDim2.new(1, 0, 0, 2), white, .1, 11, 2);
+    library:Register(line, { BackgroundColor3 = "Highlight" });
+    make("UIGradient", line, { Transparency = NumberSequence.new(.68, 0) });
+    local search_box = Library.Create("TextBox", {
+        Parent = search_frame, Text = "", TextSize = 16, ClearTextOnFocus = false,
+        Size = UDim2.new(1, -42, 0, 30), Position = offset(4, 0), BackgroundTransparency = 1,
+        TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 11, TextTransparency = 1,
+    }, { FontFace = "Font", TextColor3 = "Text", PlaceholderColor3 = "Subtext" });
+    local clear = make("TextButton", search_frame, {
+        Text = "×", Font = bold, TextSize = 21, Position = UDim2.new(1, -30, 0, 0),
+        Size = offset(30, 30), BackgroundTransparency = 1, AutoButtonColor = false,
+        ZIndex = 12, Visible = false,
+    });
+    library:Register(clear, { TextColor3 = "Subtext" });
+    local empty = caption(RightBottom, "", scale(0, .38), scale(1, .2), white, 16, 8);
+    empty.Visible = false;
+    library:Register(empty, { TextColor3 = "Subtext" });
+    local function filter()
+        clear.Visible = search_box.Text ~= "";
+        local query = search_box.Text:match("^%s*(.-)%s*$");
+        local found = false;
+        for _, section in ipairs(Library.Created.Sections) do
+            local matches = section:Search(query);
+            if section.Tab.Focused and matches then found = true; end;
+        end;
+        empty.Visible = query ~= "" and not found;
+    end;
+    local transition;
+    toggle_search = function(enabled)
+        if searching == enabled then return; end;
+        searching = enabled;
+        dismiss_popup();
+        tint_search();
+        if transition then transition:Cancel(); transition = nil; end;
+        if enabled then
+            search_frame.Visible = true;
+            heading.Visible = false;
+        else
+            search_box:ReleaseFocus();
+            search_box.Text = "";
+            filter();
+        end;
+        animate(search_box, .16, { TextTransparency = enabled and 0 or 1 });
+        if Window.PerformanceMode then
+            search_frame.Size = enabled and UDim2.new(1, -180, 0, 34) or offset(0, 34);
+            search_frame.Visible = enabled;
+            heading.Visible = not enabled and not Minimized;
+            heading.TextTransparency = 0;
+            if enabled then search_box:CaptureFocus(); end;
+            return;
+        end;
+        transition = tween_service:Create(search_frame,
+            TweenInfo.new(enabled and .29 or .19, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+            { Size = enabled and UDim2.new(1, -180, 0, 34) or offset(0, 34) });
+        transition.Completed:Once(function(status)
+            if closed or status ~= Enum.PlaybackState.Completed or searching ~= enabled then return; end;
+            if not enabled then
+                search_frame.Visible = false;
+                heading.Visible = not Minimized;
+                heading.TextTransparency = 1;
+                animate(heading, .18, { TextTransparency = 0 });
+            end;
+        end);
+        transition:Play();
+        if enabled then search_box:CaptureFocus(); end;
+    end;
+    function Window:OpenSearch()
+        if not Minimized and ScreenUI.Enabled and Window.Root.Visible then toggle_search(true); end;
+    end;
+    function Window:CloseSearch() toggle_search(false); end;
+    search_box.PlaceholderText = "Search …";
+    empty.Text = "No matches in this tab";
+    search_button.Activated:Connect(function() toggle_search(not searching); end);
+    clear.Activated:Connect(function() search_box.Text = ""; search_box:CaptureFocus(); end);
+    search_box:GetPropertyChangedSignal("Text"):Connect(filter);
+    listen(UserInputService.InputBegan, function(event)
+        if Library.recording_key then return; end;
+        if searching and event.KeyCode == Enum.KeyCode.Escape then
+            toggle_search(false);
+        elseif ScreenUI.Enabled and Window.Root.Visible and not Minimized and event.KeyCode == Enum.KeyCode.F
+            and not UserInputService:GetFocusedTextBox()
+            and (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)) then
+            toggle_search(true);
+        end;
+    end);
+    function Window:SetSubtitle(value)
+        self.AutoGameTitle = false;
+        self.Subtitle = value or "";
+        subtitle.Text = self.Subtitle;
+    end;
+    local function fit_title()
+        local available = math.max(80, width * .27 - 20);
+        local h = math.clamp(lines_height(subtitle.Text, 14, available), 19, 40);
+        local header = math.max(87, 60 + h);
+        subtitle.Size = UDim2.new(.27, -20, 0, h);
+        subtitle.Position = offset(10, 54);
+        if not Minimized and not MiniDB then LeftTop.Size = UDim2.new(1, 0, 0, 84); end;
+        LeftBottom.Size = UDim2.new(1, 0, 1, -header);
+    end;
+    Left:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit_title);
+    subtitle:GetPropertyChangedSignal("Text"):Connect(fit_title);
+    fit_title();
+    if Window.AutoGameTitle then
+        task.spawn(function()
+            local title = game_title();
+            if closed or not Window.AutoGameTitle then return; end;
+            Window.Subtitle = title;
+            subtitle.Text = title;
+        end);
+    end;
+    local function decorate_tab(row, title, index)
+        local stroke = row:FindFirstChildOfClass("UIStroke");
+        local padding = row:FindFirstChildOfClass("UIPadding");
+        if padding then padding.PaddingLeft = UDim.new(0, 19); end;
+        local stripe = pane(row, offset(-13, 9), offset(3, 22), white, 0, 2, 3);
+        local number = caption(row, string.format("%02d", index), UDim2.new(1, -38, 0, 0), offset(32, 40), white, 13, 2);
+        local function fit_number() number.Visible = row.AbsoluteSize.X > 152; end;
+        row:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit_number);
+        fit_number();
+        library:Register(stripe, { BackgroundColor3 = "Highlight" });
+        library:Register(number, { TextColor3 = "Subtext" });
+        local function update()
+            stripe.Visible = stroke.Enabled;
+            number.TextTransparency = stroke.Enabled and .05 or .47;
+            if stroke.Enabled then
+                heading.Text = title;
+                heading.Position = UDim2.new(.27, 35, 0, 0);
+                heading.TextTransparency = .75;
+                animate(heading, .27, { Position = UDim2.new(.27, 22, 0, 0), TextTransparency = 0 });
+                stripe.Size = offset(3, 0);
+                animate(stripe, .23, { Size = offset(3, 22) });
+            end;
+        end;
+        stroke:GetPropertyChangedSignal("Enabled"):Connect(update);
+        update();
+    end;
+
+    local ui_scale = make("UIScale", root, { Scale = 1 });
+    local desired_width, desired_height = width, height;
+    local layouts = {};
+    local function fit_window()
+        local viewport = screen.AbsoluteSize;
+        if viewport.X < 1 or viewport.Y < 1 then return; end;
+        local available_x = math.max(1, viewport.X - 20);
+        local available_y = math.max(1, viewport.Y - 24);
+        width = math.clamp(available_x, 520, desired_width);
+        height = math.clamp(available_y, 405, desired_height);
+        fit_title();
+        MaxSize = offset(width, height);
+        MinSize = offset(width, 50);
+        ui_scale.Scale = math.min(1, available_x / width, available_y / height);
+        root.Size = Minimized and MinSize or MaxSize;
+        root.Position = UDim2.new(.5, -width * .5 * ui_scale.Scale, .5, -height * .5 * ui_scale.Scale);
+        for _, refresh in ipairs(layouts) do refresh(); end;
+    end;
+    fit_window();
+    maid:GiveTask(screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit_window));
+    maid:GiveTask(root:GetPropertyChangedSignal("Size"):Connect(function()
+        local expanded = root.Size.Y.Offset > height - 20;
+        canvas.Visible = expanded;
+        subtitle.Visible = expanded;
+        heading.Visible = expanded and not searching;
+        search_button.Visible = expanded;
+    end));
     function Window:CreateTab(TINFO)
         local Tab = TINFO or {};
         Tab.Title = Tab.Title or "Tab";
@@ -2945,7 +3490,13 @@ function Library:CreateWindow(WINFO)
             TextXAlignment = Enum.TextXAlignment.Left,
         }, { FontFace = "Font", TextColor3 = "Text" });
 
-        Library:ApplyTextSize(TB_Title);
+        local function fit_tab_name()
+            TB_Title.Size = UDim2.new(1, (TB_Frame.AbsoluteSize.X > 152 and -38 or -6) - (Tab.Icon and 30 or 0), 1, 0);
+        end;
+        TB_Frame:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit_tab_name);
+        fit_tab_name();
+        TB_Title.TextSize = 16;
+        TB_Title.TextTruncate = Enum.TextTruncate.AtEnd;
 
         local TabFrame = Library.Create("Frame", {
             Parent = RightBottom,
@@ -2967,6 +3518,7 @@ function Library:CreateWindow(WINFO)
 
         Library.Create("UIListLayout", {
             Parent = LeftTab,
+            SortOrder = Enum.SortOrder.LayoutOrder,
             Padding = UDim.new(0, 10),
         });
 
@@ -2993,13 +3545,25 @@ function Library:CreateWindow(WINFO)
 
         Library:ApplyPadding(RightTab, 5);
 
+        local sections = {};
+        local function arrange()
+            local narrow = width < 718;
+            LeftTab.Size = UDim2.new(narrow and 1 or .5, 0, 1, 0);
+            RightTab.Visible = not narrow;
+            for _, item in ipairs(sections) do
+                item.frame.Parent = narrow and LeftTab or item.column;
+                item.frame.Size = UDim2.new(item.full and not narrow and 2 or 1, item.full and not narrow and 10 or 0, 0, 0);
+            end;
+        end;
+        table.insert(layouts, arrange);
+        arrange();
         table.insert(Library.Created.Tabs, Tab);
 
         function Tab.Unfocus()
             local TweenInfo = TweenInfo.new(.05, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut);
 
             Tab.Focused = false;
-            TweenService:Create(TB_Frame, TweenInfo, { BackgroundTransparency = 1 }):Play();
+            motion(TB_Frame, TweenInfo, { BackgroundTransparency = 1 });
             Library:Register(TB_Icon, { ImageColor3 = "Text" }, true);
             Library:Register(TB_Title, { TextColor3 = "Text" }, true);
             TB_Stroke.Enabled = false;
@@ -3007,16 +3571,19 @@ function Library:CreateWindow(WINFO)
         end;
 
         function Tab.Focus(c)
+        if Window.HideTooltip then Window.HideTooltip(); end;
+        dismiss_popup();
             local TweenInfo = TweenInfo.new(.05, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut);
             c = c or false;
 
-            TweenService:Create(TB_Frame, TweenInfo, { BackgroundTransparency = 0 }):Play();
+            motion(TB_Frame, TweenInfo, { BackgroundTransparency = 0 });
             TB_Stroke.Enabled = true;
 
             Library:Register(TB_Icon, { ImageColor3 = "Highlight" }, not c);
             Library:Register(TB_Title, { TextColor3 = "Highlight", FontFace = "Font" }, not c);
             Tab.Focused = true;
             TabFrame.Visible = true;
+            if search_box.Text ~= "" then filter(); end;
 
             for _, v in pairs(Library.Created.Tabs) do
                 if v == Tab then continue; end;
@@ -3024,6 +3591,7 @@ function Library:CreateWindow(WINFO)
             end;
         end;
 
+        decorate_tab(TB_Frame, Tab.Title, #Library.Created.Tabs);
         if #Library.Created.Tabs == 1 then
             Tab.Focus(true);
         end;
@@ -3070,6 +3638,10 @@ function Library:CreateWindow(WINFO)
                 BackgroundTransparency = 1,
             });
 
+            table.insert(sections, { frame = SF, column = SF.Parent, full = isFull });
+            SF.LayoutOrder = #sections;
+            arrange();
+
             if isFull then
                 task.spawn(function()
                     local filler = Library.Create("Frame", {
@@ -3078,9 +3650,11 @@ function Library:CreateWindow(WINFO)
                         BackgroundTransparency = 1,
                     });
 
-                    while filler and task.wait() do
-                        filler.Size = UDim2.new(filler.Size.X.Scale, filler.Size.X.Offset, 0, SF.AbsoluteSize.Y)
+                    local function resize_filler()
+                        filler.Size = UDim2.new(filler.Size.X.Scale, filler.Size.X.Offset, 0, SF.AbsoluteSize.Y);
                     end;
+                    SF:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize_filler);
+                    resize_filler();
                 end);
             end;
 
@@ -3113,46 +3687,75 @@ function Library:CreateWindow(WINFO)
                 Parent = SectionMain,
                 PaddingLeft = UDim.new(0, 14),
                 PaddingRight = UDim.new(0, 14),
-                PaddingTop = UDim.new(0, 7),
-                PaddingBottom = UDim.new(0, 7),
+                PaddingTop = UDim.new(0, 12),
+                PaddingBottom = UDim.new(0, 12),
             });
 
             Library.Create("UIListLayout", {
                 Parent = SectionMain,
-                Padding = UDim.new(0, 12),
+                Padding = UDim.new(0, 7),
                 HorizontalAlignment = Enum.HorizontalAlignment.Center,
                 SortOrder = Enum.SortOrder.LayoutOrder,
             });
 
-            function Section:Search(s)
-                SF.Visible = false;
-
-                local Found;
-                for Object, Value in pairs(self.Contents) do
-                    local l1, l2 = string.lower(Value), string.lower(s);
-
-                    if string.match(l1, l2) then
-                        Object.Visible = true;
-                        Found = true;
-                    else
-                        Object.Visible = false;
+            Section.Tab = Tab;
+            Section.frame = SF;
+            Section.registered = {};
+            function Section:Search(query)
+                local needle = query:lower();
+                local function matches(value)
+                    return value:lower():find(needle, 1, true);
+                end;
+                local all = needle == "" or matches(self.Title);
+                local visible = all and true or false;
+                for object, value in pairs(self.Contents) do
+                    if object ~= SF then
+                        local show = all or matches(value);
+                        if not show then
+                            for _, child in ipairs(object:GetDescendants()) do
+                                if child:IsA("TextLabel") and matches(child.Text) then show = true; break; end;
+                            end;
+                        end;
+                        object.Visible = show and true or false;
+                        if show then visible = true; end;
                     end;
                 end;
-
-                Section:Visibility(Found);
+                SF.Visible = visible;
+                return visible;
             end;
 
             Section.Contents = { [SF] = Section.Title };
             function Section:AddContent(Object, Value)
                 if (not Value) or (not Object) then return; end;
                 self.Contents[Object] = Value;
+                if self.building and not self.registered[Object] then
+                    self.registered[Object] = true;
+                    local entry = { row = Object, info = self.building, section = self, kind = self.kind };
+                    table.insert(Window.rows, entry);
+                    if Window.register_row then Window.register_row(entry); end;
+                end;
             end;
 
             function Section:Visibility(Value)
                 SF.Visible = Value or false;
             end;
 
-            setmetatable(Section, { __index = SubFunctions })
+            setmetatable(Section, { __index = function(section, key)
+                local factory = SubFunctions[key];
+                if not factory then return; end;
+                local create = function(target, info)
+                    info = info or {};
+                    target.building, target.kind = info, key;
+                    local result = factory(target, info);
+                    target.building, target.kind = nil, nil;
+                    local last = Window.rows[#Window.rows];
+                    if last and last.info == info then last.object = result; end;
+                    if key == "CreateKeybind" and Window.add_key then Window.add_key(result); end;
+                    return result;
+                end;
+                rawset(section, key, create);
+                return create;
+            end });
 
             return Section;
         end;
@@ -3160,6 +3763,353 @@ function Library:CreateWindow(WINFO)
         return Tab;
     end;
 
+    function Window:CreateTools(theme_picker, target_tab)
+        if self.Tools then return self.Tools; end;
+        local tools = target_tab or self:CreateTab({ Title = "Tools" });
+        self.Tools = tools;
+        local favorites = tools:CreateSection({ Title = "Favorites", Side = "Left" });
+        local keys = tools:CreateSection({ Title = "Keybinds", Side = "Left" });
+        local settings = tools:CreateSection({ Title = "Preferences", Side = "Right" });
+        local colors = tools:CreateSection({ Title = "Theme editor", Side = "Right" });
+        local entries, pinned = {}, {};
+        local tip = Library.Create("TextLabel", {
+            Parent = screen, Visible = false, ZIndex = 3500, TextSize = 14, TextWrapped = true,
+            Size = offset(220, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0,
+            TextXAlignment = Enum.TextXAlignment.Left, Active = false,
+        }, { BackgroundColor3 = "Background2", TextColor3 = "Text", FontFace = "Font" });
+        Library:ApplyCorner(tip, 5);
+        Library:ApplyStroke(tip, "Accent1", 1, "Round");
+        Library.Create("UIPadding", {
+            Parent = tip, PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10),
+            PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8),
+        });
+        local hovered;
+        local function hide_tip()
+            hovered = nil;
+            tip.Visible = false;
+        end;
+        self.HideTooltip = hide_tip;
+        local function attach_hint(row, info, hint)
+            row.MouseLeave:Connect(function() if hovered == row then hide_tip(); end; end);
+            row.MouseEnter:Connect(function()
+                if self.Tooltips == false then return; end;
+                hovered = row;
+                task.delay(.48, function()
+                    if closed or hovered ~= row or not row.Parent or not row.Visible or not screen.Enabled or active_popup then return; end;
+                    local message = info.Tooltip or info.Subtext or "";
+                    if message == "" then message = info.Text or ""; end;
+                    tip.Text = message .. (hint and ("\n" .. hint()) or "");
+                    local x = math.clamp(Mouse.X + 12, 4, math.max(4, screen.AbsoluteSize.X - 226));
+                    local above = Mouse.Y > screen.AbsoluteSize.Y * .6;
+                    local y = Mouse.Y + (above and -16 or 22);
+                    tip.AnchorPoint = Vector2.new(0, above and 1 or 0);
+                    tip.Position = offset(x, y + 4);
+                    tip.Visible = true;
+                    tip.TextTransparency = 1;
+                    tip.BackgroundTransparency = 1;
+                    animate(tip, .14, { Position = offset(x, y), TextTransparency = 0, BackgroundTransparency = .03 });
+                end);
+            end);
+        end;
+        local function jump(name)
+            local entry = entries[name];
+            if not entry or not entry.row.Parent then return; end;
+            hide_tip();
+            self:CloseSearch();
+            entry.section.Tab.Focus();
+            task.defer(function()
+                if closed or not entry.row.Parent then return; end;
+                local column = entry.section.frame.Parent;
+                if not column then return; end;
+                local target = column.CanvasPosition.Y + (entry.row.AbsolutePosition.Y - column.AbsolutePosition.Y) / ui_scale.Scale - 14;
+                animate(column, .22, { CanvasPosition = Vector2.new(0, math.max(0, target)) });
+                local marker = pane(entry.row, offset(-6, 0), UDim2.new(0, 3, 1, 0), Library.Themes[Library.Theme].Highlight, 0, 30, 1);
+                task.delay(1.3, function() if not closed then marker:Destroy(); end; end);
+            end);
+        end;
+        local quick;
+        quick = favorites:CreateDropdown({
+            Text = "Quick access", Choices = {}, Subtext = "Select a favorite to jump to it.",
+            Callback = function(name)
+                if name then jump(name); quick:SetValue(nil, true); end;
+            end,
+        });
+        local function refresh_favorites()
+            quick:ChangeText("Quick access" .. "  (" .. #pinned .. ")");
+        end;
+        local popup, proxies = nil, {};
+        local popup_open = false;
+
+        -- A dummy drives the real control; sync() copies the real state back onto the dummy.
+        local function make_proxy(name, entry)
+            local real = entry.object;
+            if not real then return; end;
+            local kind, info = entry.kind, entry.info;
+            local holder = Library.Create("Frame", {
+                Parent = popup.UI, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1, ZIndex = popup.UI.ZIndex,
+            });
+            Library.Create("UIListLayout", { Parent = holder });
+            local area = setmetatable({ UI = holder, isSetting = true }, { __index = SubFunctions });
+            local dummy, sync;
+            local function forward(value)
+                if value ~= real.Value then real:SetValue(value); end;
+            end;
+
+            if kind == "CreateButton" or kind == "CreateImageButton" or kind == "CreateConfirm" then
+                area:CreateButton({ Text = name, Callback = function()
+                    if kind == "CreateConfirm" then real:Open(); else real:Fire(); end;
+                end });
+            elseif kind == "CreateKeybind" then
+                local function label() return name .. "   ·   " .. (real.Value or "—"); end;
+                dummy = area:CreateButton({ Text = label(), Callback = function()
+                    if Library.recording_key then return; end;
+                    dummy:ChangeText("Press a key…");
+                    real.Start();
+                    task.spawn(function()
+                        while Library.recording_key and not closed do task.wait(); end;
+                        dummy:ChangeText(label());
+                    end);
+                end });
+                sync = function() dummy:ChangeText(label()); end;
+            elseif kind == "CreateToggle" then
+                dummy = area:CreateToggle({ Text = name, Default = real.Value, Callback = forward });
+                table.remove(Library.Created.Toggles);
+                sync = function() dummy:SetValue(real.Value); end;
+            elseif kind == "CreateSlider" or kind == "CreateInput" then
+                dummy = area[kind](area, {
+                    Text = name, Default = real.Value, Floats = info.Floats, Increment = info.Increment,
+                    Limits = info.Limits and table.clone(info.Limits), Placeholder = info.Placeholder, Callback = forward,
+                });
+                sync = function() dummy:SetValue(real.Value); end;
+            elseif kind == "CreateDropdown" then
+                dummy = area:CreateDropdown({
+                    Text = name, Choices = table.clone(real.Choices), Multi = real.Multi, Default = real.Value,
+                    Callback = function(value) real:SetValue(value); end,
+                });
+                sync = function()
+                    dummy:SetOptions(real.Choices, true);
+                    dummy:SetValue(real.Value, true);
+                end;
+            elseif kind == "CreateSegments" or kind == "CreateStepper" then
+                dummy = area[kind](area, {
+                    Text = name, Choices = info.Choices, Limits = info.Limits, Increment = info.Increment,
+                    Default = real.Value, Callback = function(value) real:SetValue(value); end,
+                });
+                sync = function() dummy:SetValue(real.Value, true); end;
+            elseif kind == "CreateColorPicker" then
+                dummy = area:CreateColorPicker({
+                    Text = name, Default = real.Value, Callback = function(color) real:SetValue(color); end,
+                });
+                sync = function() dummy:SetValue(real.Value, true); end;
+            else
+                -- display-only widgets: show the current value
+                local function label()
+                    local value = real.Value;
+                    if kind == "CreateLog" then
+                        local newest = 0;
+                        for index in pairs(real.Logs) do newest = math.max(newest, index); end;
+                        value = real.Logs[newest] and real.Logs[newest][3];
+                    end;
+                    return value == nil and name or name .. "   ·   " .. tostring(value);
+                end;
+                dummy = area:CreateLabel({ Text = label() });
+                sync = function() dummy:ChangeText(label()); end;
+            end;
+            local function state()
+                local value = real.Value;
+                if type(value) == "table" then value = table.concat(value, "\0"); end;
+                local newest = 0;
+                for index in pairs(real.Logs or {}) do newest = math.max(newest, index); end;
+                return tostring(value) .. "|" .. newest .. "|" .. table.concat(real.Choices or {}, "\0");
+            end;
+            return { holder = holder, sync = sync, state = state };
+        end;
+
+        local function refresh_popup()
+            if not popup_open then return; end;
+            for name, proxy in pairs(proxies) do proxy.holder.Visible = table.find(pinned, name) ~= nil; end;
+            for _, name in ipairs(pinned) do
+                local entry = entries[name];
+                if entry then
+                    if not proxies[name] then proxies[name] = make_proxy(name, entry); end;
+                    local proxy = proxies[name];
+                    if proxy and proxy.sync then
+                        proxy.last = proxy.state();
+                        proxy.sync();
+                    end;
+                end;
+            end;
+        end;
+
+        local function update_pins(values)
+            pinned = table.clone(values);
+            quick:SetOptions(pinned, true);
+            refresh_favorites();
+            refresh_popup();
+        end;
+        local manage = favorites:CreateDropdown({
+            Text = "Edit favorites", Choices = {}, Multi = true, Default = {},
+            Subtext = "Right-click a control to pin it.", Flag = "buried_favorites",
+            Callback = update_pins,
+        });
+        self.Favorites = manage;
+        -- shortcut: polls real controls 10x a second while open; add change events to widgets if that costs too much.
+        favorites:CreateButton({
+            Text = "Open favorites",
+            Callback = function()
+                if not popup then
+                    popup = Library:CreateSubWindow({ Title = "Favorites", Size = offset(200, 160), Draggable = true, KeepVisible = true });
+                    task.spawn(function()
+                        while not closed do
+                            task.wait(.1);
+                            if popup_open then
+                                for _, proxy in pairs(proxies) do
+                                    if proxy.sync and proxy.holder.Visible and proxy.state() ~= proxy.last then
+                                        proxy.last = proxy.state();
+                                        proxy.sync();
+                                    end;
+                                end;
+                            end;
+                        end;
+                    end);
+                end;
+                popup_open = not popup_open;
+                popup.Visibility(popup_open);
+                dismiss_popup();
+                refresh_popup();
+            end,
+        });
+        self.refresh_favorites = refresh_favorites;
+        local function pin(name)
+            local values = table.clone(manage.Value);
+            local index = table.find(values, name);
+            if index then table.remove(values, index); else table.insert(values, name); end;
+            manage:SetValue(values);
+            Library:Notify(name, 2, index and "Unpinned" or "Pinned");
+        end;
+        local function register(entry)
+            local info, row = entry.info, entry.row;
+            if entry.section == favorites or entry.section == keys or entry.section == settings or entry.section == colors then
+                if info.Tooltip or info.Subtext and info.Subtext ~= "" then attach_hint(row, info); end;
+                return;
+            end;
+            local label = info.Text or entry.section.Contents[row];
+            if not label or label == "" then return; end;
+            local name = entry.section.Tab.Title .. " / " .. label;
+            local num = 1;
+            while entries[name] do
+                num += 1;
+                name = entry.section.Tab.Title .. " / " .. label .. " (" .. num .. ")";
+            end;
+            entries[name] = entry;
+            manage:AddOption(name);
+            attach_hint(row, info, function()
+                if info.has_sub then return "Right-click for actions"; end;
+                if table.find(pinned, name) then return "Right-click to unpin"; end;
+                return "Right-click to pin";
+            end);
+            row.InputBegan:Connect(function(input)
+                hide_tip();
+                if input.UserInputType == Enum.UserInputType.MouseButton2 and not info.has_sub and not active_popup then pin(name); end;
+            end);
+        end;
+        for _, entry in ipairs(self.rows) do register(entry); end;
+        self.register_row = register;
+        update_pins(manage.Value);
+        local key_rows = {};
+        local function refresh_keys()
+            if closed then return; end;
+            local counts = {};
+            for _, item in ipairs(key_rows) do
+                local key = item.bind.Value;
+                if key then counts[key] = (counts[key] or 0) + 1; end;
+            end;
+            for _, item in ipairs(key_rows) do
+                local key = item.bind.Value;
+                local warning = key and counts[key] > 1 and "!  " or "";
+                item.button:ChangeText(warning .. item.bind.Text .. "   ·   " .. (key or "—"));
+            end;
+        end;
+        local function add_key(binding)
+            local button = keys:CreateButton({
+                Text = binding.Text,
+                Tooltip = "Click to rebind. A ! marks a duplicate key.",
+                Callback = function()
+                    if Library.recording_key then return; end;
+                    for _, item in ipairs(key_rows) do
+                        if item.bind == binding then item.button:ChangeText("Press a key…"); end;
+                    end;
+                    binding.Start();
+                end,
+            });
+            table.insert(key_rows, { button = button, bind = binding });
+            binding.on_key_changed = function()
+                refresh_keys();
+            end;
+            refresh_keys();
+        end;
+        for _, binding in ipairs(Library.Created.Binds) do add_key(binding); end;
+        self.add_key = add_key;
+        settings:CreateToggle({
+            Text = "Tooltips", Default = self.Tooltips ~= false, Flag = "buried_tips",
+            Callback = function(value) self.Tooltips = value; hide_tip(); end,
+        });
+        self.performance_toggle = settings:CreateToggle({
+            Text = "Performance mode", Default = self.PerformanceMode == true, Flag = "buried_performance",
+            Subtext = "Hide effects and reduce motion.",
+            Callback = function(value) self:SetPerformanceMode(value); end,
+        });
+        local pickers = {};
+        local function apply_custom()
+            Library.Theme = "Custom";
+            if theme_picker and theme_picker.Value ~= "Custom" then theme_picker:SetValue("Custom", true); end;
+        end;
+        for _, key in ipairs({ "Highlight", "Background", "Background2", "Text", "Icons" }) do
+            local field = key;
+            local picker = colors:CreateColorPicker({
+                Text = field == "Background2" and "Panels" or field,
+                Default = Library.Themes.Custom[field], Flag = "buried_color_" .. field,
+                Callback = function(color)
+                    Library.Themes.Custom[field] = color;
+                    apply_custom();
+                end,
+            });
+            picker.Load = function(control, color)
+                if typeof(color) ~= "Color3" then return; end;
+                control:SetValue(color, true);
+                Library.Themes.Custom[field] = color;
+                if Library.Theme == "Custom" then Library:RefreshTheme(true); end;
+            end;
+            pickers[field] = picker;
+        end;
+        colors:CreateButton({
+            Text = "Reset colors",
+            Callback = function()
+                for key, picker in pairs(pickers) do
+                    local color = Library.Themes.Default[key];
+                    picker:SetValue(color, true);
+                    Library.Themes.Custom[key] = color;
+                end;
+                apply_custom();
+            end,
+        });
+        return tools;
+    end;
+
+    function Window:SetTransparency(value)
+        root.BackgroundTransparency = math.clamp(value, 0, 1);
+    end;
+
+    function Window:Show()
+        if closed then return; end;
+        root.Visible = true;
+        local destination = root.Position;
+        root.Position = destination + offset(0, 18);
+        animate(root, .38, { Position = destination });
+    end;
+
+    if not Window.DeferShow then Window:Show(); end;
     return Window;
 end;
 
