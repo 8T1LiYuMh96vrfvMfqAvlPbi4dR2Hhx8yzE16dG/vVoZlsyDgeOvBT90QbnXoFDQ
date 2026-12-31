@@ -16,6 +16,7 @@ do -- Basics
     Register(LP:GetMouse(), "Mouse", "mouse");
     Register(LP:WaitForChild("PlayerGui"), "PlayerGui");
     Register(LP:WaitForChild("Backpack"), "Backpack");
+    Register((oth and oth.hook) or hookfunction, hookfunction)
 
     local function SetCharacter(c)
         Register(c, "Character", "Char", "char");
@@ -210,7 +211,7 @@ Setup.Hooking = function(self)
         if Type == "Function" then
             local Old;
             Old = hookfunction(Instance, function(...)
-                if not checkcaller() then
+                if Function[Instance] and not checkcaller() then
                     local Result = Response(Old, ...);
                     if Result ~= nil then return Result; end;
                 end;
@@ -231,6 +232,10 @@ Setup.Hooking = function(self)
     function Manager.Remove(Instance)
         Namecall[Instance] = nil;
         Index[Instance] = nil;
+        if Function[Instance] and oth then
+            oth.unhook(Instance)
+        end;
+        
         Function[Instance] = nil;
     end;
 
