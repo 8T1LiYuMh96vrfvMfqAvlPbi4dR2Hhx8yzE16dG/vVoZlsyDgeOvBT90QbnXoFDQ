@@ -648,8 +648,7 @@ Setup.Hooking = function(self)
             or Function[Instance] ~= nil;
     end;
 
-    local Old;
-    Old = hookmetamethod(game, "__namecall", function(self, ...)
+    local OldNamecall; OldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
         if not checkcaller() then
             local Hook = Namecall[self];
 
@@ -659,10 +658,10 @@ Setup.Hooking = function(self)
             end;
         end;
 
-        return Old(self, ...);
+        return OldNamecall(self, ...);
     end);
 
-    Old = hookmetamethod(game, "__index", function(self, Key)
+    local OldIndex; OldIndex = hookmetamethod(game, "__index", function(self, Key)
         if not checkcaller() then
             local Hook = Index[self];
 
@@ -672,7 +671,7 @@ Setup.Hooking = function(self)
             end;
         end;
 
-        return Old(self, Key);
+        return OldIndex(self, Key);
     end);
 
     return Manager;
