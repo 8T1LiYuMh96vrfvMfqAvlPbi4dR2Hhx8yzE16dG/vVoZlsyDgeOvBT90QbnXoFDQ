@@ -199,82 +199,6 @@ Setup.Utils = function(self)
     return Manager;
 end;
 
-Setup.Hooking = function(self)
-    if Called.Hooking then return Called.Hooking; end;
-    local Manager = {};
-    Called.Hooking = Manager;
-
-    local Namecall, Index, Function = {}, {}, {};
-    function Manager.Add(Instance, Method, Response, Type)
-        if Namecall[Instance] or Index[Instance] or Function[Instance] then return; end;
-
-        if Type == "Function" then
-            local Old;
-            Old = hookfunction(Instance, function(...)
-                if Function[Instance] and not checkcaller() then
-                    local Result = Response(Old, ...);
-                    if Result ~= nil then return Result; end;
-                end;
-
-                return Old(...);
-            end);
-
-            Function[Instance] = Old;
-        elseif Type == "Index" then
-            Index[Instance] = {Method, Response};
-        else
-            Namecall[Instance] = {Method, Response};
-        end;
-
-        return true;
-    end;
-
-    function Manager.Remove(Instance)
-        Namecall[Instance] = nil;
-        Index[Instance] = nil;
-        if Function[Instance] and oth then
-            oth.unhook(Instance)
-        end;
-        
-        Function[Instance] = nil;
-    end;
-
-    function Manager.Exists(Instance)
-        return Namecall[Instance] ~= nil
-            or Index[Instance] ~= nil
-            or Function[Instance] ~= nil;
-    end;
-
-    local Old;
-    Old = hookmetamethod(game, "__namecall", function(self, ...)
-        if not checkcaller() then
-            local Hook = Namecall[self];
-
-            if Hook and Hook[1] == getnamecallmethod() then
-                local Result = Hook[2](...);
-                if Result ~= nil then return Result; end;
-            end;
-        end;
-
-        return Old(self, ...);
-    end);
-
-    Old = hookmetamethod(game, "__index", function(self, Key)
-        if not checkcaller() then
-            local Hook = Index[self];
-
-            if Hook and Hook[1] == Key then
-                local Result = Hook[2](self, Key);
-                if Result ~= nil then return Result; end;
-            end;
-        end;
-
-        return Old(self, Key);
-    end);
-
-    return Manager;
-end;
-
 -- Character
 Setup.Controller = function(self)
     if Called.Controller then return Called.Controller; end;
@@ -637,6 +561,119 @@ Setup.HttpService = function(self)
             }),
         });
     end;
+
+    return Manager;
+end;
+
+-- Cheat 
+Setup.Anticheat = function(self)
+    if Called.Anticheat then return Called.Anticheat; end;
+    local Manager = {};
+    Called.Anticheat = Manager;
+
+    function Manager.Error()
+        if getconnections then
+            -- Errors
+            for _, conn in pairs(getconnections(game:GetService("ScriptContext").Error)) do
+                local Old = conn.Function;
+
+                game:GetService("ScriptContext").Error:Connect(function(message, trace, script)
+                    if (not script) or (not Old) then return; end;
+                    Old(message, trace, script);
+                end);
+
+                conn:Disable();
+            end;
+
+            return true;
+        end;
+    end;
+
+    function Manager.Idle()
+        for _, connection in pairs(getconnections(Client.Idled)) do
+            if connection['Disable'] then
+                connection['Disable'](connection);
+            elseif connection['Disconnect'] then
+                connection['Disconnect'](connection);
+            end;
+        end;
+    end;
+    
+    return Manager;
+end;
+
+Setup.Hooking = function(self)
+    if Called.Hooking then return Called.Hooking; end;
+    local Manager = {};
+    Called.Hooking = Manager;
+
+    local Namecall, Index, Function = {}, {}, {};
+    function Manager.Add(Instance, Method, Response, Type)
+        if Namecall[Instance] or Index[Instance] or Function[Instance] then return; end;
+
+        if Type == "Function" then
+            local Old;
+            Old = hookfunction(Instance, function(...)
+                if Function[Instance] and not checkcaller() then
+                    local Result = Response(Old, ...);
+                    if Result ~= nil then return Result; end;
+                end;
+
+                return Old(...);
+            end);
+
+            Function[Instance] = Old;
+        elseif Type == "Index" then
+            Index[Instance] = {Method, Response};
+        else
+            Namecall[Instance] = {Method, Response};
+        end;
+
+        return true;
+    end;
+
+    function Manager.Remove(Instance)
+        Namecall[Instance] = nil;
+        Index[Instance] = nil;
+        if Function[Instance] and oth then
+            oth.unhook(Instance)
+        end;
+
+        Function[Instance] = nil;
+    end;
+
+    function Manager.Exists(Instance)
+        return Namecall[Instance] ~= nil
+            or Index[Instance] ~= nil
+            or Function[Instance] ~= nil;
+    end;
+
+    local Old;
+    Old = hookmetamethod(game, "__namecall", function(self, ...)
+        if not checkcaller() then
+            local Hook = Namecall[self];
+
+            if Hook and Hook[1] == getnamecallmethod() then
+                local Result = Hook[2](...);
+                if Result ~= nil then return Result; end;
+            end;
+        end;
+
+        return Old(self, ...);
+    end);
+
+    Old = hookmetamethod(game, "__index", function(self, Key)
+        if not checkcaller() then
+            local Hook = Index[self];
+
+            if Hook and Hook[1] == Key then
+                local Result = Hook[2](self, Key);
+                if Result ~= nil then return Result; end;
+            end;
+        end;
+
+        return Old(self, Key);
+    end);
 
     return Manager;
 end;
