@@ -1,48 +1,282 @@
--- Functions
+do -- Basics
+    local function Register(v, ...)
+        for _, i in ipairs({...}) do getfenv()[i] = v; end;
+    end;
 
-local Setup, Called = {}, {};
-Setup["Basics"] = function(self)
-    if Called["Basics"] then return; end;
-    Called["Basics"] = true; 
+    Register(game:GetService("Players"), "Players");
+    Register(game:GetService("ReplicatedStorage"), "ReplicatedStorage", "Replicated");
+    Register(game:GetService("TweenService"), "TweenService", "TS");
+    Register(game:GetService("UserInputService"), "UserInputService", "UIS");
+    Register(game:GetService("RunService"), "RunService", "RSV", "rsv");
+    Register(game:GetService("CoreGui"), "CoreGui");
+    Register(game:GetService("HttpService"), "HttpService");
 
-    Players = game:GetService("Players");
-    ReplicatedStorage = game:GetService("ReplicatedStorage"); Replicated = ReplicatedStorage;
-    TweenService = game:GetService("TweenService"); TS = TweenService;
-    UserInputService = game:GetService("UserInputService"); UIS = UserInputService;
-    RunService = game:GetService("RunService"); RSV = RunService; rsv = RunService;
-    CoreGui = game:GetService("CoreGui");
-    HttpService = game:GetService("HttpService");
+    Register(Players.LocalPlayer, "Client", "client", "LocalPlayer", "LP");
+    Register(workspace.CurrentCamera, "Camera", "CC", "cc");
+    Register(LP:GetMouse(), "Mouse", "mouse");
+    Register(LP:WaitForChild("PlayerGui"), "PlayerGui");
+    Register(LP:WaitForChild("Backpack"), "Backpack");
 
-    Client = Players.LocalPlayer; client = Client; LocalPlayer = Client; LP = Client;
-    Camera = workspace.CurrentCamera; CC = Camera; cc = Camera;
-    Mouse = LP:GetMouse(); mouse = Mouse;
-
-    PlayerGui = LP:WaitForChild("PlayerGui");
-    Backpack = LP:WaitForChild("Backpack");
+    local function SetCharacter(c)
+        Register(c, "Character", "Char", "char");
+        Register(c:WaitForChild("Humanoid"), "Humanoid", "Hum", "hum");
+        Register(c:WaitForChild("HumanoidRootPart"), "HumanoidRootPart", "HRP", "hrp");
+    end;
 
     task.spawn(function()
-        Character = LP.Character or LP.CharacterAdded:Wait(); Char = Character; char = Character;
-        Humanoid = Char:WaitForChild("Humanoid"); Hum = Humanoid; hum = Humanoid;
-        HumanoidRootPart = Char:WaitForChild("HumanoidRootPart") or Char.PrimaryPart; HRP = HumanoidRootPart; hrp =
-            HumanoidRootPart;
-
-        LP.CharacterAdded:Connect(function()
-            Character = LP.Character; Char = Character; char = Character;
-            Humanoid = Char:WaitForChild("Humanoid"); Hum = Humanoid; hum = Humanoid;
-            HumanoidRootPart = Char:WaitForChild("HumanoidRootPart") or Char.PrimaryPart; HRP = HumanoidRootPart; hrp =
-                HumanoidRootPart;
-        end);
+        SetCharacter(LP.Character or LP.CharacterAdded:Wait());
+        LP.CharacterAdded:Connect(SetCharacter);
     end);
 end;
 
-Setup["ClientController"] = function(self)
+local Setup, Called = {}, {};
+
+-- Core
+Setup.Maid = function(self)
+    if Called.Maid then return Called.Maid; end;
     local Manager = {};
-    if Called["ClientController"] then return Called["ClientController"]; end;
-    Called["ClientController"] = Manager;
+    Called.Maid = Manager;
 
-    local Loop = self:Loop();
-    self:Basics();
+    function Manager.new()
+        local Maid = { Tasks = {} };
 
+        function Maid:GiveTask(item)
+            table.insert(self.Tasks, item);
+        end;
+
+        function Maid:DoCleaning()
+            for _, item in ipairs(self.Tasks) do
+                if typeof(item) == "RBXScriptConnection" then item:Disconnect();
+                elseif typeof(item) == "Instance" then item:Destroy();
+                elseif type(item) == "function" then item(); end;
+            end;
+            table.clear(self.Tasks);
+        end;
+
+        return Maid;
+    end;
+
+    return Manager;
+end;
+
+Setup.Loop = function(self)
+    if Called.Loop then return Called.Loop; end;
+    local Manager, Groups = {}, {};
+    Called.Loop = Manager;
+
+    for _, name in ipairs({ "Heartbeat", "RenderStepped" }) do
+        local Group = { List = {}, History = {} };
+        Group.Connection = RunService[name]:Connect(function(dt)
+            for key, v in pairs(Group.List) do
+                local f, interval = v, nil;
+                if typeof(v) == "table" then f, interval = table.unpack(v); end;
+
+                local last = Group.History[key];
+                if interval and last and os.clock() - last < interval then continue; end;
+                Group.History[key] = os.clock();
+                task.spawn(f, dt);
+            end;
+        end);
+        Groups[name] = Group;
+    end;
+
+    function Manager.Kill()
+        for _, Group in pairs(Groups) do Group.Connection:Disconnect(); end;
+        Called.Loop = nil;
+    end;
+
+    return setmetatable(Manager, {
+        __call = function(_, name, key, enabled, data)
+            local Group = Groups[name];
+            if not Group then return warn("Invalid Loop Connection"); end;
+            Group.List[key] = enabled and data or nil;
+        end,
+    });
+end;
+
+Setup.Utils = function(self)
+    if Called.Utils then return Called.Utils; end;
+    local Manager = {};
+    Called.Utils = Manager;
+
+    local function Children(t)
+        if typeof(t) == "Instance" then t = t:GetChildren(); end;
+        return typeof(t) == "table" and t or nil;
+    end;
+
+    local function Position(p)
+        if typeof(p) == "CFrame" then return p.Position; end;
+        if typeof(p) == "Instance" then return p:GetPivot().Position; end;
+        return p;
+    end;
+
+    function Manager.GetDist(p1, p2)
+        return (Position(p1) - Position(p2)).Magnitude;
+    end;
+
+    function Manager.Combine(t1, t2)
+        local nt = table.clone(t1);
+        for _, v in pairs(t2) do table.insert(nt, v); end;
+        return nt;
+    end;
+
+    function Manager.isVisible(target)
+        local params = RaycastParams.new();
+        params.FilterType = Enum.RaycastFilterType.Exclude;
+        params.FilterDescendantsInstances = { Character };
+        params.IgnoreWater = true;
+
+        local result = workspace:Raycast(HRP.Position, Position(target) - HRP.Position, params);
+        if not result then return true; end;
+        if typeof(target) ~= "Instance" then return false; end;
+
+        local owner = target:FindFirstAncestorOfClass("Model") or target;
+        return result.Instance == owner or result.Instance:IsDescendantOf(owner);
+    end;
+
+    function Manager.GetNearest(t, checkVisible)
+        t = Children(t);
+        if not t then return; end;
+
+        local Closest, Dist = nil, math.huge;
+        for _, v in pairs(t) do
+            local pos;
+            if typeof(v) == "Vector3" then
+                pos = v;
+            elseif v:IsA("BasePart") then
+                pos = v.Position;
+            elseif v:IsA("Model") and v ~= Character and v:FindFirstChildOfClass("Humanoid") then
+                local root = v:FindFirstChild("HumanoidRootPart");
+                if root and not v:FindFirstChildOfClass("ForceField")
+                    and (not checkVisible or Manager.isVisible(root)) then
+                    pos = root.Position;
+                end;
+            end;
+
+            if pos and Manager.GetDist(HRP.Position, pos) < Dist then
+                Closest, Dist = v, Manager.GetDist(HRP.Position, pos);
+            end;
+        end;
+
+        return Closest;
+    end;
+
+    function Manager.WithName(name, t)
+        t = Children(t);
+        if not t then return; end;
+
+        local Group = {};
+        for _, v in pairs(t) do
+            if v.Name:match(name) then table.insert(Group, v); end;
+        end;
+        return Group;
+    end;
+
+    function Manager.InRange(t, range, part)
+        t = Children(t);
+        if not t then return; end;
+
+        local Group = {};
+        for _, v in pairs(t) do
+            local root = v:FindFirstChild("HumanoidRootPart");
+            if v ~= Character and root and v:FindFirstChildOfClass("Humanoid")
+                and Manager.GetDist(HRP, root) < (range or 10) then
+                local found = v;
+                if part then found = v:FindFirstChild(part); end;
+                if found then table.insert(Group, found); end;
+            end;
+        end;
+        return Group;
+    end;
+
+    function Manager.getnil(name, class, parent)
+        for _, v in pairs((parent or game):GetDescendants()) do
+            if (not name or v.Name == name) and (not class or v:IsA(class)) then return v; end;
+        end;
+    end;
+
+    return Manager;
+end;
+
+Setup.Hooking = function(self)
+    if Called.Hooking then return Called.Hooking; end;
+    local Manager = {};
+    Called.Hooking = Manager;
+
+    local Namecall, Index, Function = {}, {}, {};
+    function Manager.Add(Instance, Method, Response, Type)
+        if Namecall[Instance] or Index[Instance] or Function[Instance] then return; end;
+
+        if Type == "Function" then
+            local Old;
+            Old = hookfunction(Instance, function(...)
+                if not checkcaller() then
+                    local Result = Response(Old, ...);
+                    if Result ~= nil then return Result; end;
+                end;
+
+                return Old(...);
+            end);
+
+            Function[Instance] = Old;
+        elseif Type == "Index" then
+            Index[Instance] = {Method, Response};
+        else
+            Namecall[Instance] = {Method, Response};
+        end;
+
+        return true;
+    end;
+
+    function Manager.Remove(Instance)
+        Namecall[Instance] = nil;
+        Index[Instance] = nil;
+        Function[Instance] = nil;
+    end;
+
+    function Manager.Exists(Instance)
+        return Namecall[Instance] ~= nil
+            or Index[Instance] ~= nil
+            or Function[Instance] ~= nil;
+    end;
+
+    local Old;
+    Old = hookmetamethod(game, "__namecall", function(self, ...)
+        if not checkcaller() then
+            local Hook = Namecall[self];
+
+            if Hook and Hook[1] == getnamecallmethod() then
+                local Result = Hook[2](...);
+                if Result ~= nil then return Result; end;
+            end;
+        end;
+
+        return Old(self, ...);
+    end);
+
+    Old = hookmetamethod(game, "__index", function(self, Key)
+        if not checkcaller() then
+            local Hook = Index[self];
+
+            if Hook and Hook[1] == Key then
+                local Result = Hook[2](self, Key);
+                if Result ~= nil then return Result; end;
+            end;
+        end;
+
+        return Old(self, Key);
+    end);
+
+    return Manager;
+end;
+
+-- Character
+Setup.Controller = function(self)
+    if Called.Controller then return Called.Controller; end;
+    local Manager = {};
+    Called.Controller = Manager;
+
+    -- General
     function Manager:Reset()
         if replicatesignal then
             replicatesignal(Client.Kill);
@@ -51,27 +285,6 @@ Setup["ClientController"] = function(self)
         elseif Character then
             Character:BreakJoints();
         end;
-    end;
-
-    local Start, Last;
-    function Manager:NoFall()
-        task.spawn(function()
-            Last = os.clock();
-            if not Start then
-                Start = os.clock();
-                local NoFall = Instance.new("BodyVelocity");
-                NoFall.MaxForce = vector.create(math.huge, math.huge, math.huge);
-                NoFall.Velocity = vector.zero;
-                NoFall.Parent = HRP;
-    
-                while Character and Character.Parent and os.clock()-Last<=1 do
-                    task.wait();
-                end;
-    
-                NoFall:Destroy();
-                Start=nil;
-            end;
-        end);
     end;
 
     function Manager:Goto(cf)
@@ -83,12 +296,11 @@ Setup["ClientController"] = function(self)
         end;
     end;
 
-    local Recorder = self:InputRecorder();
+    -- Movement
+    local Recorder, Loop = self:Input(), self:Loop();
     local walkspeed, jumppower;
     Manager['Movement'] = {
         -- TP Walk
-        TWX = nil,
-
         WS = function(Speed)
             walkspeed = Speed;
         end,
@@ -114,7 +326,7 @@ Setup["ClientController"] = function(self)
             if self.IJX then
                 self.IJX:Disconnect();
                 self.IJX2:Disconnect();
-                Loop("Heartbeat", "INFJUMP", false, {jump, .025})
+                Loop("Heartbeat", "INFJUMP", false)
             end;
 
             if Toggle then
@@ -130,7 +342,7 @@ Setup["ClientController"] = function(self)
                 end;
 
                 local function off()
-                    Loop("Heartbeat", "INFJUMP", false, jump)
+                    Loop("Heartbeat", "INFJUMP", false)
                 end;
 
                 self.IJX = Recorder:Bind("Space", on);
@@ -142,868 +354,285 @@ Setup["ClientController"] = function(self)
     return Manager;
 end;
 
-Setup["HttpService"] = function(self)
-    local Manager = {};
-    if Called["HttpService"] then return Called["HttpService"]; end;
-    Called["HttpService"] = Manager;
+Setup.Tween = function(self)
+    if Called.Tween then return Called.Tween; end;
+    local Manager, Storage = {}, {};
+    Called.Tween = Manager;
 
-    self:Basics();
+    local Controller = Setup:Controller();
 
-    function Manager:Webhook(weblink, title, fields)
-        if not weblink then return; end;
-        local data = {
-            ["embeds"] = {
-                {
-                    ["title"] = title or "",
-                    ["type"] = "rich",
-                    ["color"] = tonumber(0x8383AA),
-                    ["fields"] = fields
-                },
-            },
-        };
+    local Params = RaycastParams.new();
+    Params.FilterDescendantsInstances = {Character};
+    Params.FilterType = Enum.RaycastFilterType.Blacklist;
+    Params.RespectCanCollide = true;
+    Params.IgnoreWater = true;
 
-        local newdata = HttpService:JSONEncode(data)
-
-        request = http_request or request or HttpPost or syn.request;
-        request({ Url = weblink, Body = newdata, Method = "POST", Headers = { ["content-type"] = "application/json" } });
+    local function Speed(Data)
+        local Value = Data.Speed or 24;
+        return typeof(Value) == "table" and Value or {Value, Value};
     end;
 
-    return Manager;
-end;
+    local function Close(Data)
+        local Target = Data.Position;
+        Target = typeof(Target) == "CFrame" and Target.Position or Target;
 
-Setup["File"] = function(self)
-    local Manager, Allowed = {};
-    if Called["File"] then return Called["File"]; end;
-    Called["File"] = Manager;
+        local Difference = Target - HRP.Position;
+        local S = Speed(Data);
 
-    self:Basics();
-
-
-    if readfile and writefile and isfolder and isfile and makefolder and delfolder then
-        Allowed = true;
+        return Vector2.new(Difference.X, Difference.Z).Magnitude <= math.max(S[1] / 100, 1)
+            and math.abs(Difference.Y) <= math.max(S[2] / 100, 1);
     end;
 
-    function Manager:Read(path)
-        if not Allowed then return; end;
-        if typeof(path) ~= "string" then return; end;
-        local contents;
+    local function Move(dt)
+        Controller:NoFall();
 
-        if isfile(path) then
-            contents = readfile(path);
-        elseif isfolder(path) then
-            if listfiles then
-                contents = listfiles(path);
+        local Active = Storage.Active;
+        local Data = Active.Data;
+        local Target = Data.Position;
+        local CF = typeof(Target) == "CFrame" and Target or CFrame.new(Target);
+
+        Target = CF.Position;
+
+        local S = Speed(Data);
+        local P1 = HRP.Position;
+        local P2 = Storage.Temporary or Target;
+
+        if P2.Y < P1.Y then S[2] = 1e10; end;
+
+        local StepX, StepY = S[1] * dt, S[2] * dt;
+        local Diff = P2 - P1;
+        local XDiff = Vector3.new(Diff.X, 0, Diff.Z);
+        local XDis, YDis = XDiff.Magnitude, math.abs(Diff.Y);
+        local XDir = XDis > 0 and XDiff.Unit or Vector3.zero;
+        local YDir = math.sign(Diff.Y);
+
+        if XDis <= math.max(StepX, 1) and YDis <= math.max(StepY, 1) then
+            if not Storage.Temporary then
+                HRP.CFrame = CF;
+                if Data.Extra then Data.Extra(true); end;
+                if not Data.Continue then Active:Cancel(); end;
+                return;
+            end;
+
+            HRP.CFrame = CFrame.new(P2);
+            Storage.Temporary = nil;
+        end;
+
+        if Data.Surf and XDis > StepX then
+            local Hit = workspace:Raycast(
+                P1 - Vector3.new(0, HRP.Size.Y / 2, 0),
+                XDir * math.max(StepX, 4),
+                Params
+            );
+
+            if Hit then
+                local Top = Hit.Position.Y;
+
+                if Top - P1.Y <= math.max(StepY, 1) then
+                    HRP.CFrame = CFrame.new(P1.X, Top + 1, P1.Z);
+                else
+                    Storage.Temporary = Vector3.new(Hit.Position.X, Top + 1, Hit.Position.Z) - XDir * 2;
+                end;
+            else
+                local Under = workspace:Raycast(P1 + Vector3.yAxis * 10, -Vector3.yAxis * 100, Params);
+
+                if Under then
+                    local Above = 2;
+                    if Data.Floor and P1.Y > Data.Floor then
+                        Above += math.max(0, Data.Floor - Under.Position.Y);
+                    end;
+                    HRP.CFrame = CFrame.new(Under.Position + Vector3.yAxis * Above);
+                end;
             end;
         end;
 
-        return contents;
-    end;
+        P1 = HRP.Position;
+        P2 = Storage.Temporary or Target;
+        Diff = P2 - P1;
 
-    function Manager:Write(path, contents)
-        if not Allowed then return; end;
-        if typeof(path) ~= 'string' then return; end;
+        XDiff = Vector3.new(Diff.X, 0, Diff.Z);
+        XDis, YDis = XDiff.Magnitude, math.abs(Diff.Y);
+        XDir = XDis > 0 and XDiff.Unit or Vector3.zero;
 
-        local contents = contents or "";
+        local Translation = XDir * math.min(StepX, XDis);
 
-        writefile(path, tostring(contents));
-    end;
-
-    function Manager:CreateFolder(path)
-        if not Allowed then return; end;
-        if typeof(path) ~= 'string' then return; end;
-
-        if not isfolder(path) then
-            makefolder(path);
+        if not Data.Surf or XDis <= math.max(StepX, 1) then
+            Translation += Vector3.yAxis * (math.sign(Diff.Y) * math.min(StepY, YDis));
         end;
+
+        HRP.CFrame += Translation;
     end;
-
-    function Manager:DeleteFolder(path)
-        if not Allowed then return; end;
-        if typeof(path) ~= 'string' then return; end;
-        if isfolder(path) then
-            delfolder(path);
-        end;
-    end;
-
-    function Manager:Execute(path)
-        if not Allowed then return; end;
-        if typeof(path) ~= 'string' then return; end;
-
-        if isfile(path) then
-            if runfile then
-                runfile(path);
-            else
-                loadstring(readfile(path));
-            end
-        end;
-    end;
-
-    return Manager;
-end;
-
-Setup["Tween"] = function(self)
-    local Manager, Storage = {}, {};
-    if Called["Tween"] then return Called["Tween"]; end;
-    Called["Tween"] = Manager;
-
-    local Controller = Setup:ClientController();
-    self:Basics();
 
     function Manager:Create(Data)
-        if not Data or not Data.Position then return end
+        if not Data or not Data.Position then return; end;
 
-        -- Always reuse active tween
-        if Storage.Active then
-            local Active = Storage.Active;
-            if (Active.Data.Priority or 0) > (Data.Priority or 0) then 
+        local Active = Storage.Active;
+
+        if Active then
+            if (Active.Data.Priority or 0) > (Data.Priority or 0) then
                 Controller:NoFall();
                 return;
             end;
 
             Active:ChangeSpeed(Data.Speed);
+            Active.Data.Position = Data.Position;
+            Active.Data.Continue = Data.Continue;
 
-            -- Update the target position for moving mobs
-            Active.Data.Position = Data.Position
-            Active.Data.Continue = Data.Continue
+            local Result = Close(Active.Data);
+            if Data.Extra then Data.Extra(Result); end;
+            return Result;
+        end;
 
-            local isClose = Active.isClose();
-            if Data.Extra then
-                Data.Extra(isClose)
-            end
+        Storage.Temporary = nil;
 
-            return isClose
-        end
+        local Tween = {Data = Data};
 
-        local Temporary = nil
-        local function Move(dt)
-            Controller:NoFall();
-
-            local Active = Storage.Active;
-            local Data = (Active and Active.Data) or Data;
-            
-            local Target = Data.Position;
-            local CF;
-            if typeof(Target) == "CFrame" then
-                CF = Target
-                Target = Target.Position
-            else
-                CF = CFrame.new(Target);
-            end
-
-            local Speed = Data.Speed or {24, 24}
-            if typeof(Speed) ~= "table" then
-                Speed = {Speed, Speed}
-            end
-
-            local Surf = Data.Surf
-
-            local p1 = HRP.Position
-            local p2 = Temporary or Target
-
-            if p2.Y < p1.Y then
-                Speed[2] = 9999999999;
+        function Tween:Cancel()
+            if self.Connection then
+                self.Connection:Disconnect();
+                self.Connection = nil;
             end;
+            if Storage.Active == self then Storage.Active = nil; end;
+        end;
 
-            local baseX, baseY = Speed[1], Speed[2]
-            local stepX = baseX * dt
-            local stepY = baseY * dt
+        function Tween:ChangeSpeed(Value)
+            if Value then self.Data.Speed = Value; end;
+        end;
 
-            local xDiff = Vector3.new(p2.X - p1.X, 0, p2.Z - p1.Z)
-            local yDiff = Vector3.new(0, p2.Y - p1.Y, 0)
+        function Tween:isClose()
+            return Close(self.Data);
+        end;
 
-            local xDis = xDiff.Magnitude
-            local yDis = math.abs(yDiff.Y)
+        Storage.Active = Tween;
+        Tween.Connection = RSV.Heartbeat:Connect(Move);
 
-            stepX = math.min(stepX, xDis)
-            stepY = math.min(stepY, yDis)
-
-            local xDir = xDis > 0 and xDiff.Unit or Vector3.zero
-            local yDir = yDis > 0 and yDiff.Unit or Vector3.zero
-
-            -- Arrival check
-            if xDis <= math.max(stepX, 1) and yDis <= math.max(stepY, 1) then
-                if p2 == Target then
-                    HRP.CFrame = CF;
-                    
-
-                    if Data.Extra then
-                        Data.Extra(true)
-                    end
-
-                    if not Data.Continue and Active then
-                        Active:Cancel()
-                    end;
-
-                    return;
-                else
-                    HRP.CFrame = CFrame.new(p2)
-                    Temporary = nil
-                end
-            end
-
-            -- Surf logic
-            if Surf and xDis > stepX then
-                local Params = RaycastParams.new()
-                Params.FilterDescendantsInstances = {Character}
-                Params.FilterType = Enum.RaycastFilterType.Blacklist
-                Params.RespectCanCollide = true
-                Params.IgnoreWater = true
-
-                local rayOrigin = p1 - Vector3.new(0, HRP.Size.Y / 2, 0)
-                local rayDir = xDir * math.max(stepX, 4)
-
-                local Hit = workspace:Raycast(rayOrigin, rayDir, Params);
-
-                if Hit then
-                    local Part = Hit.Instance
-                    local Top = Hit.Position.Y
-                    
-                    local diff = Top - p1.Y
-
-                    if diff <= math.max(stepY, 1) then
-                        HRP.CFrame = CFrame.new(p1.X, Top + 1, p1.Z)
-                    else
-                        Temporary = Vector3.new(Hit.Position.X, Top + 1, Hit.Position.Z) - xDir * 2
-                    end
-                else
-                    local Under = workspace:Raycast(p1 + vector.create(0, 10, 0), Vector3.new(0, -100, 0), Params)
-                    local Above = 2;
-
-                    if Under then
-                        if Data.Floor then
-                            if p1.Y > Data.Floor then
-                                Above += math.max(0, Data.Floor - Under.Position.Y);
-                            end;
-                        end;
-                        HRP.CFrame = CFrame.new(Under.Position + Vector3.new(0, Above, 0))
-                    end
-                end
-            end
-
-            -- Recalculate after surf adjustments
-            p1 = HRP.Position
-            p2 = Temporary or Target
-
-            xDiff = Vector3.new(p2.X - p1.X, 0, p2.Z - p1.Z)
-            yDiff = Vector3.new(0, p2.Y - p1.Y, 0)
-
-            xDis = xDiff.Magnitude
-            yDis = math.abs(yDiff.Y)
-
-            xDir = xDis > 0 and xDiff.Unit or Vector3.zero
-            yDir = yDis > 0 and yDiff.Unit or Vector3.zero
-
-            local Translation
-            if Surf and xDis > math.max(stepX, 1) then
-                Translation = xDir * math.min(stepX, xDis)
-            else
-                Translation =
-                    xDir * math.min(stepX, xDis) +
-                    yDir * math.min(stepY, yDis)
-            end
-
-            HRP.CFrame += Translation
-        end
-
-        Storage.Active = {
-            Connection = RSV.Heartbeat:Connect(Move),
-
-            Cancel = function(self)
-                if self.Connection then
-                    self.Connection:Disconnect()
-                end
-                Storage.Active = nil
-            end,
-
-            ChangeSpeed = function(self, New)
-                if not New then return end
-                self.Data.Speed = typeof(New) == "table" and New or {New, New}
-            end,
-
-            isClose = function()
-                local p = HRP.Position
-                local t = Storage.Active.Data.Position
-                t = typeof(t) == "CFrame" and t.Position or t
-                local dx = Vector3.new(t.X - p.X, 0, t.Z - p.Z).Magnitude
-                local dy = math.abs(t.Y - p.Y)
-
-                local speed = Storage.Active.Data.Speed;
-                if speed then
-                    local sX = (typeof(speed)=="number" and speed) or speed[1];
-                    local sY = (typeof(speed)=="number" and speed) or speed[2];
-
-                    return dx <= math.max(sX/100, 1) and dy <= math.max(sY/100, 1);
-                end;
-            end,
-
-            Data = Data
-        }
-
-        return Storage.Active.isClose();
-    end
+        return Tween:isClose();
+    end;
 
     function Manager:GetActive()
-        return Storage["Active"];
+        return Storage.Active;
     end;
 
     function Manager:Cancel()
-        local Active = self:GetActive();
-        if Active then 
-            Active:Cancel();
-        end;
+        local Active = Storage.Active;
+        if Active then Active:Cancel(); end;
     end;
 
     return Manager;
 end;
 
-Setup["VirtualInputManager"] = function(self)
-    if not Called["VirtualInputManager"] then
-        local Repo = 'https://raw.githubusercontent.com/8T1LiYuMh96vrfvMfqAvlPbi4dR2Hhx8yzE16dG/vVoZlsyDgeOvBT90QbnXoFDQ/main/';
-        loadstring(game:HttpGet(Repo .. 'BypassVIM'))();
-    end;
 
-    local Manager, VIM = {}, Instance.new("VirtualInputManager");
-    if Called["VirtualInputManager"] then return Called["VirtualInputManager"]; end;
-    Called["VirtualInputManager"] = Manager;
+-- Input
+Setup.Input = function(self)
+    if Called.Input then return Called.Input; end;
+    local Manager = { Pressed = {} };
+    Called.Input = Manager;
 
-    function Manager:Press(Key)
-        if typeof(Key) == 'string' then
-            local EnumKey;
-
-            pcall(function() EnumKey = Enum.KeyCode[Key] end);
-
-            if not EnumKey then return; end;
-
-            VIM:SendKeyEvent(true, EnumKey, false, game);
-            task.wait()
-            VIM:SendKeyEvent(false, EnumKey, false, game);
-        end;
-    end;
-
-    function Manager:Click(mb)
-        if typeof(mb) == 'number' then
-            mb = math.clamp(mb, 0, 2);
-
-            VIM:SendMouseButtonEvent(0, 0, mb, true, game, 1);
-            task.wait();
-            VIM:SendMouseButtonEvent(0, 0, mb, false, game, 1);
-        end;
-    end;
-
-    function Manager:Hold(Key)
-        if typeof(Key) == 'string' then
-            local EnumKey;
-            pcall(function() EnumKey = Enum.KeyCode[Key] end);
-            if not EnumKey then return; end;
-
-            VIM:SendKeyEvent(true, EnumKey, false, game);
-        elseif typeof(Key) == 'number' then
-            local mb = math.clamp(Key, 0, 2);
-            VIM:SendMouseButtonEvent(0, 0, mb, true, game, 1);
-        end;
-    end;
-
-    function Manager:Release(Key)
-        if typeof(Key) == 'string' then
-            local EnumKey;
-            pcall(function() EnumKey = Enum.KeyCode[Key] end);
-            if not EnumKey then return; end;
-
-            VIM:SendKeyEvent(false, EnumKey, false, game);
-        elseif typeof(Key) == 'number' then
-            local mb = math.clamp(Key, 0, 2);
-            VIM:SendMouseButtonEvent(0, 0, mb, false, game, 1);
-        end;
-    end;
-
-    function Manager:Move(x, y)
-        if (not x) or (not y) then return; end;
-        VIM:SendMouseMoveEvent(x, y, game)
-    end;
-
-    return Manager;
-end;
-
-Setup["InputRecorder"] = function(self)
-    local Manager = {};
-    if Called["InputRecorder"] then return Called["InputRecorder"]; end;
-    Called["InputRecorder"] = Manager;
-
-    self:Basics();
-
-    Manager.Pressed = {};
     function Manager:Record(OnUP, Settings)
-        if not Settings then return; end;
-        local Callback = Settings['Callback'];
-        local Valid = Settings['Inputs'];
-        local Type = Settings['Type'];
-        local Break = Settings['Break'];
-        local CancelKeys = Settings['CancelKeys'] or { "Escape", "Backspace" };
-        local IgnoreProc = Settings['IgnoreProc'];
+        if not Settings or not Settings.Callback then return; end;
+        local Callback = Settings.Callback;
+        local CancelKeys = Settings.CancelKeys or { "Escape", "Backspace" };
+
+        local Valid;
+        if Settings.Inputs then
+            Valid = {};
+            for _, v in ipairs(Settings.Inputs) do Valid[string.lower(v)] = true; end;
+        end;
+
+        local Signal = OnUP and UserInputService.InputEnded or UserInputService.InputBegan;
         local Recorder;
+        Recorder = Signal:Connect(function(Input, processed)
+            if processed and not Settings.IgnoreProc then return; end;
 
-        if not Callback then return; end;
-
-        local function OnResponse(Input, isTyping)
-            if (not Input) or (isTyping and not IgnoreProc) then return; end;
-
-            local Keycode = Input['KeyCode'];
-            local UserInputType = Input['UserInputType'];
-            if not Keycode then return; end;
-            local KeyName = Keycode.Name;
-
-            if KeyName == "None" then
-                if Type == "KeyCode" then return; end;
-
-                KeyName = UserInputType.Name;
+            local KeyName = Input.KeyCode.Name;
+            if KeyName == "None" or KeyName == "Unknown" then
+                if Settings.Type == "KeyCode" then return; end;
+                KeyName = Input.UserInputType.Name;
             end;
 
             if table.find(CancelKeys, KeyName) then
-                if Recorder then
-                    Recorder:Disconnect();
-                    Callback();
-                    return;
-                end;
-            end;
-
-            if Valid then
-                if table.find(Valid, KeyName) then
-                    Callback(KeyName);
-                else
-                    for i, v in next, (Valid) do
-                        if string.lower(v) == string.lower(KeyName) then
-                            Callback(KeyName);
-                        end;
-                    end;
-                end;
-            else
-                Callback(KeyName);
-            end;
-
-            if Break and Recorder then
                 Recorder:Disconnect();
+                return Callback();
             end;
-        end;
 
-        if OnUP then
-            Recorder = UserInputService.InputEnded:Connect(OnResponse);
-        else
-            Recorder = UserInputService.InputBegan:Connect(OnResponse);
-        end;
+            if Valid and not Valid[string.lower(KeyName)] then return; end;
+            if Settings.Break then Recorder:Disconnect(); end;
+            Callback(KeyName);
+        end);
 
         return Recorder;
     end;
 
     function Manager:Bind(Key, Callback, OnUP, IgnoreProc)
-        if (not Key) or (not Callback) then return; end;
-
-        return Manager:Record(OnUP, {
-            Inputs = (typeof(Key) == "table" and Key) or { Key },
+        if not Key or not Callback then return; end;
+        return self:Record(OnUP, {
+            Inputs = typeof(Key) == "table" and Key or { Key },
             CancelKeys = {},
             IgnoreProc = IgnoreProc,
-
             Callback = Callback,
         });
     end;
 
-    UserInputService.InputBegan:Connect(function(Input, proc)
-        if not proc then
-            local Keycode = Input['KeyCode'];
-            local UserInputType = Input['UserInputType'];
-            if not Keycode then return; end;
-            local KeyName = Keycode.Name;
-
-            if KeyName == "Unknown" then
-                if Type == "KeyCode" then return; end;
-
-                KeyName = UserInputType.Name;
-            end;
-        end;
-    end);
-
-    UserInputService.InputEnded:Connect(function(Input, proc)
-        if not proc then
-            local Keycode = Input['KeyCode'];
-            local UserInputType = Input['UserInputType'];
-            if not Keycode then return; end;
-            local KeyName = Keycode.Name;
-
-            if KeyName == "Unknown" then
-                if Type == "KeyCode" then return; end;
-
-                KeyName = UserInputType.Name;
-            end;
-        end;
-    end);
-
     return Manager;
 end;
 
-Setup["Hooking"] = function(self)
+-- IO
+Setup.File = function(self)
+    if Called.File then return Called.File; end;
     local Manager = {};
+    Called.File = Manager;
 
-    if Called["Hooking"] then return Called["Hooking"]; end;
-    Called["Hooking"] = Manager;
-
-    local Hooks = {};
-
-    local function AttemptHook(Instance, Method, ...)
-        local Hook = Hooks[Instance];
-        if Hook and Hook[1] == Method then
-            return Hook[2](...);
-        end;
+    local Allowed = readfile and writefile and isfolder and isfile and makefolder and delfolder;
+    local function Valid(path)
+        return Allowed and typeof(path) == "string";
     end;
 
-    function Manager.Add(Instance, Method, Response, Type)
-        if Hooks[Instance] then return; end;
-
-        if Type == "Function" then
-            local Old;
-            Old = hookfunction(Instance, function(...)
-                if not checkcaller() then
-                    local Result = Response(Old, ...);
-                    if Result ~= nil then return Result; end;
-                end;
-                return Old(...);
-            end);
-
-            Hooks[Instance] = {"Function", Old};
-        else
-            Hooks[Instance] = {Method, Response, Type or "Namecall"};
-        end;
-
-        return true;
+    function Manager:Read(path)
+        if not Valid(path) then return; end;
+        if isfile(path) then return readfile(path); end;
+        if isfolder(path) and listfiles then return listfiles(path); end;
     end;
 
-    function Manager.Remove(Instance)
-        Hooks[Instance] = nil;
+    function Manager:Write(path, contents)
+        if Valid(path) then writefile(path, tostring(contents or "")); end;
     end;
 
-    function Manager.Exists(Instance)
-        return Hooks[Instance] ~= nil;
+    function Manager:CreateFolder(path)
+        if Valid(path) and not isfolder(path) then makefolder(path); end;
     end;
 
-    local namecall;
-    namecall = hookmetamethod(game, "__namecall", function(self, ...)
-        if not checkcaller() then
-            local Hook = Hooks[self];
+    function Manager:DeleteFolder(path)
+        if Valid(path) and isfolder(path) then delfolder(path); end;
+    end;
 
-            if Hook and Hook[3] == "Namecall" and Hook[1] == getnamecallmethod() then
-                local Result = Hook[2](...);
-                if Result ~= nil then return Result; end;
-            end;
-        end;
-
-        return namecall(self, ...);
-    end);
-
-    local index;
-    index = hookmetamethod(game, "__index", function(self, Key)
-        if not checkcaller() then
-            local Hook = Hooks[self];
-
-            if Hook and Hook[3] == "Index" and Hook[1] == Key then
-                local Result = Hook[2](self, Key);
-                if Result ~= nil then return Result; end;
-            end;
-        end;
-
-        return index(self, Key);
-    end);
-
-    return Manager;
-end;
-
-Setup["Maid"] = function(self)
-    local Manager = {};
-    if Called["Maid"] then return Called["Maid"]; end;
-    Called["Maid"] = Manager;
-
-    function Manager.new()
-        local Maid = {
-            Tasks = {};
-        }
-        function Maid:GiveTask(task)
-            table.insert(self.Tasks, task);
-        end;
-
-        function Maid:DoCleaning()
-            for _, task in ipairs(self.Tasks) do
-                if typeof(task) == "RBXScriptConnection" then
-                    task:Disconnect();
-                elseif typeof(task) == "Instance" then
-                    task:Destroy();
-                elseif type(task) == "function" then
-                    task();
-                end;
-            end;
-
-            table.clear(self.Tasks);
-        end;
-        
-        return Maid;
+    function Manager:Execute(path)
+        if not Valid(path) or not isfile(path) then return; end;
+        if runfile then return runfile(path); end;
+        return loadstring(readfile(path))();
     end;
 
     return Manager;
 end;
 
-Setup["Loop"] = function(self)
+Setup.HttpService = function(self)
+    if Called.HttpService then return Called.HttpService; end;
     local Manager = {};
-    if Called["Loop"] then return Called["Loop"]; end;
-    Called["Loop"] = Manager;
-    Setup:Basics();
-    
-    local Connections; Connections = {
-        Heartbeat = {
-            List = {};
-            History = { };
+    Called.HttpService = Manager;
 
-            _Connection = RSV.Heartbeat:Connect(function(dt)
-                local Self = Connections.Heartbeat;
-                for i, v in pairs(Self.List) do
-                    if typeof(v) == "table" then
-                        local f, t = table.unpack(v);
+    function Manager:Webhook(url, title, fields, color)
+        local send = http_request or request or (syn and syn.request);
+        if not url or not send then return; end;
 
-                        local p = Self.History[i];
-                        if p then
-                            if os.time()-p < t then continue; end;
-                        end;
-
-                        Self.History[i] = os.time();
-                        task.spawn(f, dt);
-                    else
-                        task.spawn(v, dt);
-                    end;
-                end;
-            end);
-        };
-
-        RenderStepped = {
-            List = {};
-            History = { };
-
-            _Connection = RSV.RenderStepped:Connect(function(dt)
-                local Self = Connections.RenderStepped;
-                for _, v in pairs(Self.List) do
-                    if typeof(v) == "table" then
-                        local f, t = table.unpack(v);
-                        
-                        local p = Self.History[i];
-                        if p then
-                            if os.time()-p < t then continue; end;
-                        end;
-
-                        Self.History[i] = os.time();
-                        task.spawn(f, dt);
-                    else
-                        task.spawn(v, dt);
-                    end;
-                end;
-            end);
-        };
-    };
-
-    local Storage = {};
-    setmetatable(Manager, {
-        __call = function(self, Connection, Key, Value, Data)
-            local ct = Connections[Connection];
-            if not ct then return warn("Invalid Loop Connection"); end;
-
-            if Value then
-                ct.List[Key] = Data;
-            else
-                ct.List[Key] = nil;
-            end;
-        end;
-    });
-
-    function Manager.Kill()
-        for _, v in pairs(Connections) do 
-            v._Connection:Disconnect();
-            Called["Loop"] = nil;
-        end;
+        send({
+            Url = url,
+            Method = "POST",
+            Headers = { ["content-type"] = "application/json" },
+            Body = HttpService:JSONEncode({
+                embeds = { { title = title or "", type = "rich", color = color or 0x8383AA, fields = fields } },
+            }),
+        });
     end;
 
-    return Manager;
-end;
-
-Setup["Utils"] = function(self)
-    local Manager = {};
-    if Called["Utils"] then return Called["Utils"]; end;
-    Called["Utils"] = Manager;
-    Setup:Basics();
-
-    function Manager.GetDist(p1, p2)
-        local function Check(p)
-            if typeof(p) == "Vector3" then return p; 
-            elseif typeof(p) == "CFrame" then return p.Position;
-            elseif typeof(p) == "Instance" and p:IsA("BasePart") then return p.Position;
-            else return p; end;
-        end;
-
-        p1, p2 = Check(p1), Check(p2);
-        return (p1 - p2).Magnitude;
-    end;
-
-    function Manager.Combine(t1,t2) 
-        local nt = table.clone(t1);
-        for _, v in pairs(t2) do
-            table.insert(nt, v);
-        end;
-        return nt;
-    end;
-
-    function Manager.GetNearest(t, checkvisible)
-        if typeof(t) == "Instance" then t=t:GetChildren(); end;
-        if typeof(t) ~= "table" then return; end;
-        
-        local Closest, Dist = nil, math.huge
-        for _, v in pairs(t) do
-            if typeof(v) == "Vector3" then
-                local nDist = (HRP.Position - v).Magnitude;
-
-                if nDist < Dist then
-                    Closest = v;
-                    Dist = nDist;
-                end;
-            else
-                local tHumanoid = v:FindFirstChildOfClass('Humanoid');
-                local tHRP = v:FindFirstChild('HumanoidRootPart');
-                if v:IsA("Model") and tHumanoid then
-                    if v~=Character and tHRP and HRP and not v:FindFirstChildOfClass("ForceField") then
-                        if checkvisible and not Actions.Misc.isVisible(tHRP) then continue; end;
-
-                        local nDist = (HRP.Position - tHRP.Position).Magnitude;
-
-                        if nDist < Dist then
-                            Closest = v;
-                            Dist = nDist;
-                        end;
-                    end;
-                elseif v:IsA("Part") then
-                    local nDist = (HRP.Position - v.Position).Magnitude;
-
-                    if nDist < Dist then
-                        Closest = v;
-                        Dist = nDist;
-                    end;
-                end;
-            end;
-        end;
-
-        return Closest;
-    end;
-
-    function Manager.WithName(name, t)
-        if typeof(t) == "Instance" then t=t:GetChildren(); end;
-        if typeof(t) ~= "table" then return; end;
-
-        local Group = { };
-        for i, v in pairs(t) do
-            if v.Name:match(name) then
-                table.insert(Group, v);
-            end;
-        end;
-
-        return Group;
-    end;
-
-    function Manager.InRange(t, range, part)
-        if typeof(t) == "Instance" then t=t:GetChildren(); end;
-        if typeof(t) ~= "table" then return; end;
-        
-        local range=range or 10;
-        local Group = { };
-        for i, v in pairs(t) do
-            local tHumanoid = v:FindFirstChildOfClass('Humanoid');
-            local tHRP = v:FindFirstChild('HumanoidRootPart');
-
-            if v~=Character and tHumanoid and tHRP and HRP then
-                local dist = (HRP.Position - tHRP.Position).Magnitude;
-
-                if dist < range then
-                    if part then
-                        local found = v:FindFirstChild(part);
-                        if found then table.insert(Group, found); end;
-                    else
-                        table.insert(Group, v);
-                    end;
-                end;
-            end;
-        end;
-
-        return Group;
-    end;
-
-    function Manager.isVisible(target)
-        local targetPosition;
-        if typeof(target) == "Vector3" then
-            targetPosition = target;
-        elseif target:IsA("Model") then
-            targetPosition = target:FindFirstChild("HumanoidRootPart") or target.PrimaryPart or target:GetPivot().Position;
-        elseif target:IsA("BasePart") then
-            targetPosition = target.Position;
-        else
-            return nil;
-        end;
-
-        local direction = targetPosition - HRP.Position;
-
-        local params = RaycastParams.new();
-        params.FilterType = Enum.RaycastFilterType.Blacklist;
-        params.FilterDescendantsInstances = { Character };
-        params.IgnoreWater = true;
-
-        local result = workspace:Raycast(HRP.Position, direction, params);
-        return result;
-    end;
-
-    function Manager.getnil(name, ty, parent)
-        local parent = parent or game;
-        for _, v in pairs(parent:GetDescendants()) do
-            if (not name or v.Name == name) and (not ty or v:IsA(ty)) then
-                return v;
-            end;
-        end;
-    end;
-
-    return Manager;
-end;
-
-Setup["Anticheat"] = function(self)
-    local Manager = {};
-    if Called["Anticheat"] then return Called["Anticheat"]; end;
-    Called["Anticheat"] = Manager;
-    Setup:Basics();
-
-    function Manager.Error()
-        if getconnections then
-            -- Errors
-            for _, conn in pairs(getconnections(game:GetService("ScriptContext").Error)) do
-                local Old = conn.Function;
-
-                game:GetService("ScriptContext").Error:Connect(function(message, trace, script)
-                    if (not script) or (not Old) then return; end;
-                    Old(message, trace, script);
-                end);
-
-                conn:Disable();
-            end;
-
-            return true;
-        end;
-    end;
-
-    function Manager.Idle()
-        for _, connection in pairs(getconnections(Client.Idled)) do
-            if connection['Disable'] then
-                connection['Disable'](connection);
-            elseif connection['Disconnect'] then
-                connection['Disconnect'](connection);
-            end;
-        end;
-    end;
-    
     return Manager;
 end;
 
