@@ -1,10 +1,11 @@
--- UI Remake
+-- UI
 
-local Repo = "https://raw.githubusercontent.com/8T1LiYuMh96vrfvMfqAvlPbi4dR2Hhx8yzE16dG/vVoZlsyDgeOvBT90QbnXoFDQ/refs/heads/main/";
-local Setup = loadstring(game:HttpGet(Repo .. "Build/Manager"))();
+local Repo = "https://github.com/8T1LiYuMh96vrfvMfqAvlPbi4dR2Hhx8yzE16dG/vVoZlsyDgeOvBT90QbnXoFDQ/blob/main/Build/"
+local Setup = assert(loadstring(game:HttpGet(Repo .. "Manager")))();
+
 local InputService = Setup:InputRecorder();
 local FileService = Setup:File();
-Setup:Basics();
+local services = Setup:Basics();
 
 local RGB = Color3.fromRGB;
 local Library = {
@@ -20,19 +21,19 @@ local Library = {
     },
 
     Theme = "Default",
-     Themes = {
+    Themes = {
         ['Default'] = {
-            ["Title"] = RGB(255, 255, 255),
-            ["Background"] = RGB(10, 10, 10),
-            ["Background2"] = RGB(17, 17, 17),
-            ["Tone"] = RGB(26, 26, 26),
-            ["Accent1"] = RGB(48, 48, 48),
-            ["Highlight"] = RGB(230, 230, 230),
-            ["Hover"] = RGB(140, 140, 140),
-            ["Selected"] = RGB(255, 255, 255),
-            ["Text"] = RGB(235, 235, 235),
-            ["Subtext"] = RGB(120, 120, 120),
-            ["Icons"] = RGB(210, 210, 210),
+            ["Title"] = RGB(200, 170, 255),
+            ["Background"] = RGB(18, 18, 22),
+            ["Background2"] = RGB(24, 24, 30),
+            ["Tone"] = RGB(30, 30, 38),
+            ["Accent1"] = RGB(70, 70, 90),
+            ["Highlight"] = RGB(140, 100, 255),
+            ["Hover"] = RGB(120, 85, 200),
+            ["Selected"] = RGB(165, 110, 255),
+            ["Text"] = RGB(235, 235, 240),
+            ["Subtext"] = RGB(160, 160, 175),
+            ["Icons"] = RGB(220, 220, 230),
             ["Font"] = Font.new("rbxasset://fonts/families/Arimo.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal),
             ["NotiFont"] = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal),
         },
@@ -54,14 +55,14 @@ local Library = {
         ["Abyss"] = {
             ["Title"] = RGB(80, 200, 255),
             ["Background"] = RGB(5, 8, 15),
-            ["Background2"] = RGB(8, 12, 22),
-            ["Tone"] = RGB(12, 18, 32),
-            ["Accent1"] = RGB(18, 28, 50),
-            ["Highlight"] = RGB(40, 140, 255),
+            ["Background2"] = RGB(14, 23, 39),
+            ["Tone"] = RGB(23, 36, 58),
+            ["Accent1"] = RGB(61, 87, 124),
+            ["Highlight"] = RGB(98, 182, 255),
             ["Hover"] = RGB(25, 90, 180),
             ["Selected"] = RGB(60, 160, 255),
             ["Text"] = RGB(180, 215, 255),
-            ["Subtext"] = RGB(70, 100, 150),
+            ["Subtext"] = RGB(151, 176, 210),
             ["Icons"] = RGB(100, 180, 255),
             ["Font"] = Font.new("rbxasset://fonts/families/Arimo.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal),
             ["NotiFont"] = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal),
@@ -246,6 +247,21 @@ local Library = {
             ["Font"] = Font.new("rbxasset://fonts/families/Arimo.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal),
             ["NotiFont"] = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal),
         },
+        ["Mono"] = {
+            ["Title"] = RGB(255, 255, 255),
+            ["Background"] = RGB(10, 10, 10),
+            ["Background2"] = RGB(17, 17, 17),
+            ["Tone"] = RGB(26, 26, 26),
+            ["Accent1"] = RGB(48, 48, 48),
+            ["Highlight"] = RGB(230, 230, 230),
+            ["Hover"] = RGB(140, 140, 140),
+            ["Selected"] = RGB(255, 255, 255),
+            ["Text"] = RGB(235, 235, 235),
+            ["Subtext"] = RGB(120, 120, 120),
+            ["Icons"] = RGB(210, 210, 210),
+            ["Font"] = Font.new("rbxasset://fonts/families/Arimo.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal),
+            ["NotiFont"] = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold, Enum.FontStyle.Normal),
+        },
     },
 
     Black = RGB(0, 0, 0),
@@ -258,6 +274,8 @@ local Library = {
         ["Themes"] = "Themes",
     },
 };
+
+Library.Themes.Custom = table.clone(Library.Themes.Default);
 
 do -- Hidden
     -- Save / Load
@@ -329,100 +347,102 @@ do -- Hidden
         end;
     end;
 
-    function Library:SaveExternal(File, Data)
-        if not File then return; end;
-
-        local Paths = Library.Paths;
-        local Folder, Secondary = Paths["Folder"], "\\External\\";
-        FileService:CreateFolder(Folder);
-        Folder = ("\\" .. Folder .. Secondary); FileService:CreateFolder(Folder);
-
-        local Path = Folder .. tostring(File) .. ".json";
-        FileService:Write(Path, HttpService:JSONEncode(Data));
+    local function external_path(file)
+        return Library.Paths.Folder .. "/External/" .. tostring(file) .. ".json";
     end;
 
-    function Library:LoadExternal(File)
-        if not File then return; end;
+    function Library:SaveExternal(file, data)
+        if not file then return nil, "Missing file name"; end;
+        FileService:CreateFolder(Library.Paths.Folder .. "/External");
+        return FileService:WriteJSON(external_path(file), data);
+    end;
 
-        local Paths = Library.Paths;
-        local Folder, Secondary = Paths["Folder"], "\\External\\";
-        FileService:CreateFolder(Folder);
-        Folder = ("\\" .. Folder .. Secondary); FileService:CreateFolder(Folder);
-
-        local Path = Folder .. tostring(File) .. ".json";
-        local LoadData = FileService:Read(Path);
-        if not LoadData then return; end;
-        return HttpService:JSONDecode(LoadData);
+    function Library:LoadExternal(file)
+        if not file then return nil, "Missing file name"; end;
+        return FileService:ReadJSON(external_path(file));
     end;
 
     -- Colors
-    function Library:Register(Obj, Properties, Tween)
-        if (not Obj) or (not Properties) then return; end;
+    local active_theme = "Default";
 
-        if self.Cache[Obj] then
-            for i, v in pairs(self.Cache[Obj].Properties) do
-                if not Properties[i] then
-                    Properties[i] = v;
+    local function apply_style(obj, entry, duration)
+        local palette = Library.Themes[active_theme];
+        if not palette or not obj.Parent then return; end;
+
+        local changes = {};
+        for prop, key in pairs(entry.Properties) do
+            local value = palette[key] or Library[key];
+            if value ~= nil and entry.last[prop] ~= value then
+                entry.last[prop] = value;
+                if duration and typeof(value) == "Color3" then
+                    changes[prop] = value;
+                else
+                    obj[prop] = value;
                 end;
             end;
         end;
 
-        local Data = {
-            Instance = Obj,
-            Properties = Properties,
-            Tween = Tween,
-        };
-
-        self.Cache[Obj] = Data;
+        if next(changes) then
+            local seconds = type(duration) == "number" and duration or .05;
+            TweenService:Create(obj, TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), changes):Play();
+        end;
     end;
 
-    function Library:Unregister(Obj)
-        if not Obj then return; end;
-        self.Cache[Obj] = nil;
-    end;
-
-    function UpdateColors()
-        local Theme = Library.Theme;
-        local Themes = Library.Themes;
-        local CTheme = Themes[Theme];
-
-        if not CTheme then return; end;
-
-        for _, v in pairs(Library.Cache) do
-            local Obj = v.Instance;
-            local Properties = v.Properties;
-            local isTween = v.Tween;
-
-            for idx, val in next, (Properties) do
-                if CTheme[val] then
-                    if isTween then
-                        pcall(function()
-                            TweenService:Create(Obj,
-                                TweenInfo.new((typeof(isTween) == "number" and isTween) or .05, Enum.EasingStyle.Quad,
-                                    Enum.EasingDirection.InOut), { [idx] = CTheme[val] }):Play();
-                        end);
-
-                        continue;
-                    end
-                    Obj[idx] = CTheme[val];
-                elseif Library[val] then
-                    if isTween then
-                        pcall(function()
-                            TweenService:Create(Obj,
-                                TweenInfo.new((typeof(isTween) == "number" and isTween) or .05, Enum.EasingStyle.Quad,
-                                    Enum.EasingDirection.InOut), { [idx] = Library[val] }):Play();
-                        end);
-
-                        continue;
-                    end
-
-                    Obj[idx] = Library[val];
-                end;
+    function Library:RefreshTheme(instant)
+        for obj, entry in pairs(self.Cache) do
+            if obj.Parent then
+                apply_style(obj, entry, not instant);
+            else
+                self:Unregister(obj);
             end;
         end;
     end;
 
-    RunService.Heartbeat:Connect(UpdateColors);
+    setmetatable(Library, {
+        __index = function(_, key)
+            if key == "Theme" then return active_theme; end;
+        end,
+
+        __newindex = function(self, key, value)
+            if key ~= "Theme" then
+                rawset(self, key, value);
+                return;
+            end;
+
+            if value == "Christmas" then value = "Christmas 2026"; end;
+            if not self.Themes[value] then return; end;
+
+            active_theme = value;
+            self:RefreshTheme(value == "Custom");
+        end,
+    });
+
+    function Library:Register(obj, properties, tween)
+        if not obj or not properties then return; end;
+
+        local entry = self.Cache[obj];
+        if not entry then
+            entry = { Instance = obj, Properties = {}, last = {} };
+            self.Cache[obj] = entry;
+            entry.cleanup = obj.Destroying:Connect(function()
+                self:Unregister(obj);
+            end);
+        end;
+
+        for prop, key in pairs(properties) do
+            entry.Properties[prop] = key;
+        end;
+
+        apply_style(obj, entry, tween);
+    end;
+
+    function Library:Unregister(obj)
+        local entry = self.Cache[obj];
+        if not entry then return; end;
+
+        if entry.cleanup then entry.cleanup:Disconnect(); end;
+        self.Cache[obj] = nil;
+    end;
 
     -- Creation
     function Library:MakeDraggable(v1, v2)
@@ -551,6 +571,7 @@ do -- Hidden
         Obj.TextScaled = true;
         local TextSizeConstraint = Library.Create("UITextSizeConstraint", {
             Parent = Obj,
+            MinTextSize = math.min(Size or 18, 14),
             MaxTextSize = Size or 18,
         });
 
