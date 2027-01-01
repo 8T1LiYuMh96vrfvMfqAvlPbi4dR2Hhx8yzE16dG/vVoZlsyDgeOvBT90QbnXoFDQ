@@ -168,6 +168,8 @@ local Library = {
         ["Data"] = "Data",
         ["Themes"] = "Themes",
     },
+
+    Maid = Maid
 };
 
 local SubFunctions = {};
