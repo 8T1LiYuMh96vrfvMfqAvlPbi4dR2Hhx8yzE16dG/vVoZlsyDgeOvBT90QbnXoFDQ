@@ -225,7 +225,7 @@ Setup.Controller = function(self)
         end;
     end;
 
-    Function Manager:Noclip(Value)
+    function Manager:Noclip(Value)
         Loop("RenderStepped", "Noclip", Value, function()
         for _, part in ipairs(Character:GetDescendants()) do
             if part:IsA("BasePart") then
