@@ -8,7 +8,8 @@ local FileService = Setup:File();
 local UserInputService = game:GetService("UserInputService");
 local TweenService = game:GetService("TweenService");
 local RunService = game:GetService("RunService");
-local Mouse = game:GetService("Players").LocalPlayer:GetMouse();
+local Mouse = { X = 0, Y = 0 };
+local long_pressed = false;
 
 local RGB = Color3.fromRGB;
 local Library = {
@@ -761,6 +762,101 @@ local function value_control(info, normalize, draw)
     return control;
 end;
 
+local function is_press(input)
+    return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch;
+end;
+
+local function track_pointer(input)
+    local t = input.UserInputType;
+    if is_press(input) or t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.MouseButton2 then
+        Mouse.X, Mouse.Y = input.Position.X, input.Position.Y;
+    end;
+end;
+listen(UserInputService.InputBegan, function(input)
+    if is_press(input) then long_pressed = false; end;
+    track_pointer(input);
+end);
+listen(UserInputService.InputChanged, track_pointer);
+listen(UserInputService.InputEnded, track_pointer);
+
+-- right-click, 1s hold, or double tap
+local function on_secondary(obj, callback)
+    local last_tap, last_pos = 0, Vector3.zero;
+    local began = obj.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.Touch then return; end;
+        local start, now = input.Position, os.clock();
+        if now - last_tap < .3 and (start - last_pos).Magnitude < 30 then
+            last_tap = 0;
+            task.defer(callback);
+            return;
+        end;
+        last_tap, last_pos = now, start;
+        task.delay(1, function()
+            local state = input.UserInputState;
+            if state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then return; end;
+            if not obj.Parent or (input.Position - start).Magnitude > 12 then return; end;
+            long_pressed = true;
+            callback();
+        end);
+    end);
+    local ended = obj.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton2 then task.defer(callback); end;
+    end);
+    return function() began:Disconnect(); ended:Disconnect(); end;
+end;
+
+local function scroll_lock(obj, locked)
+    local parent = obj.Parent;
+    while parent do
+        if parent:IsA("ScrollingFrame") then parent.ScrollingEnabled = not locked; end;
+        parent = parent.Parent;
+    end;
+end;
+
+local function attach_sub(control, click)
+    local unhook, outside, touch;
+    local function drop()
+        if not unhook then return; end;
+        unhook();
+        for _, c in ipairs({ outside, touch }) do c:Disconnect(); connections[c] = nil; end;
+        unhook = nil;
+    end;
+
+    function control:AssignSub(sub)
+        drop();
+        self.has_sub, self.Sub = true, sub;
+        local back = sub.BackUI;
+        local function dismiss()
+            sub.Visibility((MouseInBounds(back.AbsolutePosition, back.AbsoluteSize) and back.Visible) or false);
+        end;
+        unhook = on_secondary(click, function()
+            local view = Library.ScreenUI.AbsoluteSize;
+            sub.Move(UDim2.fromOffset(
+                math.clamp(Mouse.X, 0, math.max(0, view.X - back.Size.X.Offset)),
+                math.clamp(Mouse.Y, 0, math.max(0, view.Y - back.Size.Y.Offset))));
+            sub.Visibility(true);
+        end);
+        outside = bind({ "MouseButton1", "MouseButton2" }, dismiss, false, true);
+        touch = listen(UserInputService.InputBegan, function(input)
+            if input.UserInputType == Enum.UserInputType.Touch then track_pointer(input); dismiss(); end;
+        end);
+    end;
+
+    function control:CreateSub(info)
+        local sub = Library:CreateSubWindow(info);
+        self:AssignSub(sub);
+        return sub;
+    end;
+
+    click.Destroying:Connect(drop);
+end;
+
+local function add_setters(control, update)
+    function control:ChangeText(value) self.Text = value; update(); end;
+    function control:ChangeSubtext(value) self.Subtext = value or ""; update(); end;
+    function control:SetAlignment(value) self.Alignment = value; update(); end;
+end;
+
 local SubFunctions = {};
 
 function SubFunctions:CreateBadge(info)
@@ -824,7 +920,7 @@ function SubFunctions:CreateImageButton(info)
         if info.Callback then task.spawn(info.Callback); end;
     end;
     button:SetImage(info.Image);
-    image.Activated:Connect(function() button:Fire(); end);
+    image.Activated:Connect(function() if long_pressed then return; end; button:Fire(); end);
     return button;
 end;
 
@@ -874,7 +970,7 @@ function SubFunctions:CreateConfirm(info)
         confirm.Activated:Connect(function() finish(info.Callback); end);
         backdrop.Activated:Connect(function() finish(info.OnCancel); end);
     end;
-    trigger.Activated:Connect(function() dialog:Open(); end);
+    trigger.Activated:Connect(function() if long_pressed then return; end; dialog:Open(); end);
     row.Destroying:Connect(close);
     return dialog;
 end;
@@ -888,7 +984,7 @@ function SubFunctions:CreateSegments(info)
     for index, name in ipairs(options) do
         local button = ui_button(row, name, UDim2.new((index - 1) / #options, 0, 0, 23), UDim2.new(1 / #options, -3, 0, 31));
         buttons[index] = button;
-        button.Activated:Connect(function() info:SetValue(name); end);
+        button.Activated:Connect(function() if long_pressed then return; end; info:SetValue(name); end);
     end;
     return value_control(info, function(value)
         return table.find(options, value) and value or options[1];
@@ -914,7 +1010,7 @@ function SubFunctions:CreateStepper(info)
     value_label.TextXAlignment = Enum.TextXAlignment.Center;
     for _, sign in ipairs({ -1, 1 }) do
         local button = ui_button(row, sign == 1 and "+" or "−", UDim2.new(1, sign == 1 and -30 or -112, 0, 1), UDim2.fromOffset(30, 30));
-        button.Activated:Connect(function() info:SetValue(info.Value + step * sign); end);
+        button.Activated:Connect(function() if long_pressed then return; end; info:SetValue(info.Value + step * sign); end);
     end;
     return value_control(info, function(value)
         local n = tonumber(value) or limits[1];
@@ -1060,9 +1156,7 @@ function SubFunctions:CreateDropdown(info)
         if not section.isSetting then section:AddContent(row, control.Text .. " " .. control.Subtext); end;
     end;
     layout();
-    function control:ChangeText(value) self.Text = value; layout(); end;
-    function control:ChangeSubtext(value) self.Subtext = value or ""; layout(); end;
-    function control:SetAlignment(value) self.Alignment = value; layout(); end;
+    add_setters(control, layout);
     local options = {};
     local function normalize(value)
         if not control.Multi then
@@ -1186,16 +1280,10 @@ function SubFunctions:CreateDropdown(info)
         local index = table.find(self.Choices, name);
         if index then table.remove(self.Choices, index); self:SetValue(self.Value); end;
     end;
-    function control:AssignSub(sub)
-        self.has_sub = true;
-        field.MouseButton2Up:Connect(function()
-            sub.Move(UDim2.fromOffset(Mouse.X, Mouse.Y));
-            sub.Visibility(true);
-        end);
-    end;
+    attach_sub(control, field);
     control.ClearDropdown = control.SetOptions;
     control:SetOptions(control.Choices, true);
-    field.Activated:Connect(open);
+    field.Activated:Connect(function() if long_pressed then return; end; open(); end);
     field:GetPropertyChangedSignal("AbsolutePosition"):Connect(close);
     row.Destroying:Connect(close);
     return value_control(control, normalize, draw);
@@ -1244,15 +1332,7 @@ local widgets = {
             end;
         end;
 
-        function nself:ChangeText(nv)
-            nself.Text = nv;
-            Update();
-        end;
-
-        function nself:SetAlignment(nv)
-            nself.Alignment = nv;
-            Update();
-        end;
+        add_setters(nself, Update);
 
         return nself;
     end,
@@ -1300,33 +1380,14 @@ local widgets = {
             end;
         end;
 
-        function nself:ChangeText(nv)
-            nself.Text = nv;
-            Update();
-        end;
-
-        function nself:SetAlignment(nv)
-            nself.Alignment = nv;
-            Update();
-        end;
+        add_setters(nself, Update);
 
         nself.Fire = function(self) task.spawn(self.Callback); end;
         Update();
 
-        local SubUI;
         local Connections = {}
-        function nself:AssignSub(Sub)
-            self.has_sub = true;
-            local SettingsUI = Sub.BackUI;
-            SubUI = Sub;
-
-            Connections[6] = bind({ "MouseButton1", "MouseButton2" }, function()
-                local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
-                Sub.Visibility((n and SettingsUI.Visible) or false)
-            end, false, true);
-        end;
-
         local Click = Library:ApplyClick(Background);
+        attach_sub(nself, Click);
 
         Connections[1] = Click.MouseEnter:Connect(function()
             Library:Register(Background, { BackgroundColor3 = "Background" }, true);
@@ -1344,17 +1405,12 @@ local widgets = {
         end);
 
         Connections[4] = Click.MouseButton1Up:Connect(function()
+            if long_pressed then return; end;
             nself:Fire();
             Library:Register(Background, { BackgroundColor3 = "Background" }, true);
             Library:Register(Stroke, { Color = "Hover" }, true);
         end);
 
-        Connections[5] = Click.MouseButton2Up:Connect(function()
-            if SubUI then
-                SubUI.Visibility(true);
-                SubUI.Move(UDim2.new(0, Mouse.X, 0, Mouse.Y));
-            end;
-        end);
 
         local oldDestroy = self.Destroy;
         self.Destroy = function()
@@ -1471,34 +1527,9 @@ local widgets = {
             Update();
         end;
 
-        function nself:ChangeText(nv)
-            nself.Text = nv;
-            Update();
-        end;
+        add_setters(nself, Update);
 
-        function nself:ChangeSubtext(nv)
-            nself.Subtext = nv;
-            Update();
-        end;
-
-        function nself:SetAlignment(nv)
-            nself.Alignment = nv;
-            Update();
-        end;
-
-        local SubUI;
         local Connections = {};
-        function nself:AssignSub(Sub)
-            self.has_sub = true;
-            local SettingsUI = Sub.BackUI;
-            SubUI = Sub;
-
-            Connections[3] = bind({ "MouseButton1", "MouseButton2" }, function()
-                local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
-                Sub.Visibility((n and SettingsUI.Visible) or false)
-            end, false, true);
-        end;
-
         nself.Switch = function(self) task.spawn(self.SetValue, self, not self.Value); end;
         nself.Unload = function(self)
         nself.Value = false;
@@ -1514,14 +1545,9 @@ local widgets = {
         Update();
 
         local Click = Library:ApplyClick(Background);
+        attach_sub(nself, Click);
 
-        Connections[1] = Click.MouseButton1Up:Connect(Build(nself.Switch, nself));
-        Connections[2] = Click.MouseButton2Up:Connect(function()
-            if SubUI then
-                SubUI.Visibility(true);
-                SubUI.Move(UDim2.new(0, Mouse.X, 0, Mouse.Y));
-            end;
-        end);
+        Connections[1] = Click.MouseButton1Up:Connect(function() if long_pressed then return; end; nself:Switch(); end);
 
         local oldDestroy = self.Destroy;
         self.Destroy = function()
@@ -1677,48 +1703,18 @@ local widgets = {
             end);
         end;
 
-        function nself:ChangeText(nv)
-            nself.Text = nv;
-            Update();
-        end;
+        add_setters(nself, Update);
 
-        function nself:ChangeSubtext(nv)
-            nself.Subtext = nv;
-            Update();
-        end;
-
-        function nself:SetAlignment(nv)
-            nself.Alignment = nv;
-            Update();
-        end;
-
-        local SubUI;
         local Connections = {};
-        function nself:AssignSub(Sub)
-            self.has_sub = true;
-            local SettingsUI = Sub.BackUI;
-            SubUI = Sub;
-
-            Connections[3] = bind({ "MouseButton1", "MouseButton2" }, function()
-                local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
-                Sub.Visibility((n and SettingsUI.Visible) or false)
-            end, false, true);
-        end;
-
         nself.Unload = function(self) self:SetKey(nil); end;
         nself.Fire = function(self) task.spawn(self.Callback); end;
         nself.Load = nself.SetKey;
         nself:SetKey(nself.Default);
 
         local Click = Library:ApplyClick(Background);
+        attach_sub(nself, Click);
 
-        Connections[1] = Click.MouseButton1Up:Connect(nself.Start);
-        Connections[2] = Click.MouseButton2Up:Connect(function()
-            if SubUI then
-                SubUI.Visibility(true);
-                SubUI.Move(UDim2.new(0, Mouse.X, 0, Mouse.Y));
-            end;
-        end);
+        Connections[1] = Click.MouseButton1Up:Connect(function() if long_pressed then return; end; nself.Start(); end);
 
         local oldDestroy = self.Destroy;
         self.Destroy = function()
@@ -1774,11 +1770,6 @@ local widgets = {
         });
 
         local Description = ui_text(Background, nself.Subtext or "", 0, 0, 0, 18, 14, "Subtext");
-        nself.ChangeSubtext = function(_, value)
-            nself.Subtext = value or "";
-            Description.Text = nself.Subtext;
-            if not isSetting then self:AddContent(Background, nself.Text .. " " .. nself.Subtext); end;
-        end;
         local Subframe = Library.Create("Frame", {
             Parent = Background,
             AnchorPoint = Vector2.new(1, 0),
@@ -1867,9 +1858,11 @@ local widgets = {
 
        local function Start()
             isSliding = true;
+            scroll_lock(Slider_Back, true);
 
             task.spawn(function()
-                while not closed and isSliding do
+                repeat
+                    RunService.Heartbeat:Wait();
                     local absPX, absSX = Slider_Back.AbsolutePosition.X, Slider_Back.AbsoluteSize.X;
                     local x = Mouse.X;
 
@@ -1884,9 +1877,8 @@ local widgets = {
                         nself.Value = Value;
                         Update();
                     end;
-
-                    RunService.Heartbeat:Wait();
-                end;
+                until closed or not isSliding;
+                scroll_lock(Slider_Back, false);
             end);
         end;
 
@@ -1896,7 +1888,7 @@ local widgets = {
 
         local input_ended_conn;
         input_ended_conn = listen(UserInputService.InputEnded, function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            if is_press(input) then
                 End();
             end;
         end);
@@ -1906,29 +1898,14 @@ local widgets = {
             Update();
         end;
 
-        function nself:ChangeText(nv)
-            nself.Text = nv;
-            Update();
+        add_setters(nself, Update);
+        nself.ChangeSubtext = function(_, value)
+            nself.Subtext = value or "";
+            Description.Text = nself.Subtext;
+            if not isSetting then self:AddContent(Background, nself.Text .. " " .. nself.Subtext); end;
         end;
 
-        function nself:SetAlignment(nv)
-            nself.Alignment = nv;
-            Update();
-        end;
-
-        local SubUI;
         local Connections = {};
-        function nself:AssignSub(Sub)
-            self.has_sub = true;
-            local SettingsUI = Sub.BackUI;
-            SubUI = Sub;
-
-            Connections[4] = bind({ "MouseButton1", "MouseButton2" }, function()
-                local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
-                Sub.Visibility((n and SettingsUI.Visible) or false)
-            end, false, true);
-        end;
-
         nself.Fire = function(self) task.spawn(self.Callback, self.Value); end;
         nself.LoadFire = function(self) self.Callback(self.Value); end;
         nself.Load = function(self, nv)
@@ -1946,15 +1923,10 @@ local widgets = {
         end);
 
         local Click = Library:ApplyClick(Slider_Back);
+        attach_sub(nself, Click);
         Click.ZIndex = ParentUI.ZIndex + 1;
 
         Connections[1] = Click.MouseButton1Down:Connect(Start);
-        Connections[2] = Click.MouseButton2Up:Connect(function()
-            if SubUI then
-                SubUI.Visibility(true);
-                SubUI.Move(UDim2.new(0, Mouse.X, 0, Mouse.Y));
-            end;
-        end);
 
         Connections[3] = input_ended_conn;
 
@@ -2075,20 +2047,7 @@ local widgets = {
             Update();
         end;
 
-        function nself:ChangeText(nv)
-            nself.Text = nv;
-            Update();
-        end;
-
-        function nself:ChangeSubtext(nv)
-            nself.Subtext = nv;
-            Update();
-        end;
-
-        function nself:SetAlignment(nv)
-            nself.Alignment = nv;
-            Update();
-        end;
+        add_setters(nself, Update);
 
         nself.Fire = function(self) task.spawn(self.Callback, self.Value); end;
         nself.LoadFire = function(self) self.Callback(self.Value); end;
@@ -2206,23 +2165,12 @@ local widgets = {
 
             local Connections = {};
             local cc = Entries;
-            local SubUI;
-            function eINFO:AssignSub(Sub)
-                local SettingsUI = Sub.BackUI;
-                SubUI = Sub;
-
-                Connections[2] = bind({ "MouseButton1", "MouseButton2" }, function()
-                    local n = MouseInBounds(SettingsUI.AbsolutePosition, SettingsUI.AbsoluteSize);
-                    Sub.Visibility((n and SettingsUI.Visible) or false)
-                end, false, true);
-            end;
-
             eINFO.Destroy = function(self)
                 EF:Destroy();
                 nself.Logs[cc] = nil;
 
-                if SubUI then
-                    SubUI:Destroy();
+                if self.Sub then
+                    self.Sub:Destroy();
                 end;
 
                 for _, v in pairs(Connections) do v:Disconnect(); end;
@@ -2243,12 +2191,7 @@ local widgets = {
             end;
 
             local Click = Library:ApplyClick(EF);
-            Connections[1] = Click.MouseButton2Up:Connect(function()
-                if SubUI then
-                    SubUI.Visibility(true);
-                    SubUI.Move(UDim2.new(0, Mouse.X, 0, Mouse.Y));
-                end;
-            end);
+            attach_sub(eINFO, Click);
 
             return eINFO;
         end;
@@ -2480,7 +2423,9 @@ Library.Create("UIGradient", {
 
     SVClick.MouseButton1Down:Connect(function()
         svDragging = true;
-        while not closed and svDragging and Popup.Visible do
+        scroll_lock(Popup, true);
+        repeat
+            RunService.Heartbeat:Wait();
             local px = SVBox.AbsolutePosition.X;
             local py = SVBox.AbsolutePosition.Y;
             local sx = SVBox.AbsoluteSize.X;
@@ -2488,8 +2433,8 @@ Library.Create("UIGradient", {
             sat = math.clamp((Mouse.X - px) / sx, 0, 1);
             val = 1 - math.clamp((Mouse.Y - py) / sy, 0, 1);
             ApplyColor();
-            RunService.Heartbeat:Wait();
-        end;
+        until closed or not svDragging or not Popup.Visible;
+        scroll_lock(Popup, false);
         svDragging = false;
     end);
 
@@ -2498,7 +2443,7 @@ Library.Create("UIGradient", {
     end);
 
     listen(UserInputService.InputEnded, function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 then
+        if is_press(i) then
             svDragging = false;
             hueDragging = false;
         end;
@@ -2510,13 +2455,15 @@ Library.Create("UIGradient", {
 
     HueClick.MouseButton1Down:Connect(function()
         hueDragging = true;
-        while not closed and hueDragging and Popup.Visible do
+        scroll_lock(Popup, true);
+        repeat
+            RunService.Heartbeat:Wait();
             local py = HueSlider.AbsolutePosition.Y;
             local sy = HueSlider.AbsoluteSize.Y;
             hue = math.clamp((Mouse.Y - py) / sy, 0, 1);
             ApplyColor();
-            RunService.Heartbeat:Wait();
-        end;
+        until closed or not hueDragging or not Popup.Visible;
+        scroll_lock(Popup, false);
         hueDragging = false;
     end);
 
@@ -2525,7 +2472,7 @@ Library.Create("UIGradient", {
     end);
 
     listen(UserInputService.InputEnded, function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 then
+        if is_press(i) then
             hueDragging = false;
             svDragging = false;
         end;
@@ -2558,6 +2505,7 @@ Library.Create("UIGradient", {
     local Click = Library:ApplyClick(Background);
     local open = false;
     Click.MouseButton1Up:Connect(function()
+        if long_pressed then return; end;
         open = not open;
         Popup.Visible = open;
     end);
@@ -3117,6 +3065,13 @@ function Library:CreateWindow(WINFO)
 
     Library:ApplyPadding(RightBottom, 10);
 
+    local opener = Library.Create("TextButton", {
+        Parent = ScreenUI, Visible = false, Text = "☰", TextSize = 22, ZIndex = 1500,
+        Position = UDim2.new(0, 10, .5, -22), Size = UDim2.fromOffset(44, 44),
+    }, { BackgroundColor3 = "Background", TextColor3 = "Text" });
+    Library:ApplyCorner(opener, 10);
+    opener.Activated:Connect(function() Window:Visibility(true); end);
+
     function Window:Visibility(Value)
         if Window.HideTooltip then Window.HideTooltip(); end;
         dismiss_popup();
@@ -3130,6 +3085,8 @@ function Library:CreateWindow(WINFO)
             apply();
             keep = keep or frame.Visible;
         end;
+        opener.Visible = not Value and UserInputService.TouchEnabled;
+        keep = keep or opener.Visible;
         ScreenUI.Enabled = Value or keep;
     end;
 
@@ -3793,6 +3750,7 @@ function Library:CreateWindow(WINFO)
             row.MouseLeave:Connect(function() if hovered == row then hide_tip(); end; end);
             row.MouseEnter:Connect(function()
                 if self.Tooltips == false then return; end;
+                if UserInputService:GetLastInputType() == Enum.UserInputType.Touch then return; end;
                 hovered = row;
                 task.delay(.48, function()
                     if closed or hovered ~= row or not row.Parent or not row.Visible or not screen.Enabled or active_popup then return; end;
@@ -4009,9 +3967,18 @@ function Library:CreateWindow(WINFO)
                 if table.find(pinned, name) then return "Right-click to unpin"; end;
                 return "Right-click to pin";
             end);
-            row.InputBegan:Connect(function(input)
-                hide_tip();
-                if input.UserInputType == Enum.UserInputType.MouseButton2 and not info.has_sub and not active_popup then pin(name); end;
+            row.InputBegan:Connect(hide_tip);
+            local last = 0;
+            local function secondary()
+                if info.has_sub or active_popup or os.clock() - last < .4 then return; end;
+                last = os.clock();
+                pin(name);
+            end;
+            task.defer(function()
+                on_secondary(row, secondary);
+                for _, child in ipairs(row:GetDescendants()) do
+                    if child:IsA("GuiButton") then on_secondary(child, secondary); end;
+                end;
             end);
         end;
         for _, entry in ipairs(self.rows) do register(entry); end;
