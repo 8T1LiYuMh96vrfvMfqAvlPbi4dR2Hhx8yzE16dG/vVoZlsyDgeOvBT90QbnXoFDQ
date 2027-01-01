@@ -205,6 +205,8 @@ Setup.Controller = function(self)
     local Manager = {};
     Called.Controller = Manager;
 
+    local Recorder, Loop = self:Input(), self:Loop();
+
     -- General
     function Manager:Reset()
         if replicatesignal then
@@ -236,7 +238,6 @@ Setup.Controller = function(self)
     end;
     
     -- Movement
-    local Recorder, Loop = self:Input(), self:Loop();
     local walkspeed, jumppower;
     Manager['Movement'] = {
         -- TP Walk
