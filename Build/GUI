@@ -31,6 +31,7 @@ local COMPACT_HEADER = 64;
 local COMPACT_HEIGHT = COMPACT_HEADER + TAB_HEIGHT * 4 + TAB_SPACING * 3 + 8; -- four tab buttons tall
 
 local TOOLTIP_DELAY = .48;
+local SUB_MAX_HEIGHT = 320; -- taller sub windows scroll
 local NOTICE_LIMIT = 4;
 local HOVER_TWEEN = TweenInfo.new(.12);
 
@@ -167,8 +168,6 @@ local Library = {
         ["Data"] = "Data",
         ["Themes"] = "Themes",
     },
-
-    Maid = Maid
 };
 
 local SubFunctions = {};
@@ -658,7 +657,7 @@ local function ShowSub(sub)
     sub.Visibility(true);
 end;
 
--- Right-click opens the widget's sub window; clicking outside the window closes it.
+-- Right-click or hold opens the widget's sub window; clicking outside the window closes it.
 local function AddSub(widget, click, maid)
     function widget:AssignSub(sub)
         self.HasSub = true;
@@ -668,8 +667,12 @@ local function AddSub(widget, click, maid)
             sub.Visibility(window.Visible and MouseInBounds(window.AbsolutePosition, window.AbsoluteSize));
         end, false, true));
     end;
-    click.MouseButton2Up:Connect(function()
+    local function Open()
         if widget.Sub then ShowSub(widget.Sub); end;
+    end;
+    click.MouseButton2Up:Connect(Open);
+    click.TouchLongPress:Connect(function(_, state)
+        if state == Enum.UserInputState.Begin then Open(); end;
     end);
 end;
 
@@ -1570,10 +1573,7 @@ function SubFunctions:CreateDropdown(info)
         local index = table.find(self.Choices, name);
         if index then table.remove(self.Choices, index); self:SetValue(self.Value); end;
     end;
-    function control:AssignSub(sub)
-        self.HasSub = true;
-        field.MouseButton2Up:Connect(function() ShowSub(sub); end);
-    end;
+    AddSub(control, field, Maid); -- also closes the sub window on outside clicks
 
     control:SetOptions(control.Choices, true);
     field.Activated:Connect(Open);
@@ -1791,13 +1791,21 @@ function Library:CreateSubWindow(info)
 
     local hasHeader = info.Draggable or info.Title;
     window.BackUI = root;
-    window.UI = Library.Create("ScrollingFrame", { Parent = root, Size = hasHeader and size - UDim2.fromOffset(0, 25) or size, Position = UDim2.fromScale(0, 1), AnchorPoint = Vector2.new(0, 1), AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ScrollBarThickness = 0, BackgroundTransparency = 1 });
+    window.UI = Library.Create("ScrollingFrame", { Parent = root, Size = UDim2.new(1, 0, 1, hasHeader and -25 or 0), Position = UDim2.fromScale(0, 1), AnchorPoint = Vector2.new(0, 1), AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ScrollBarThickness = 0, BackgroundTransparency = 1 });
     if info.Draggable then Library:MakeDraggable(top, root); end;
 
     Library:ApplyCorner(window.UI, 4);
     Library:ApplyStroke(window.UI, "Accent1", 1, "Round");
     Library:ApplyPadding(window.UI, 7);
-    Library.Create("UIListLayout", { Parent = window.UI, Padding = UDim.new(0, 5) });
+    local layout = Library.Create("UIListLayout", { Parent = window.UI, Padding = UDim.new(0, 5) });
+    if not info.Size then
+        local function FitHeight()
+            local content = layout.AbsoluteContentSize.Y / Library.Scale + 14; -- 14 = top and bottom padding
+            root.Size = UDim2.fromOffset(size.X.Offset, math.min(content + (hasHeader and 25 or 0), SUB_MAX_HEIGHT));
+        end;
+        layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(FitHeight);
+        FitHeight();
+    end;
 
     -- info.KeepVisible: stay on screen while the main UI is hidden
     local wanted = false;
@@ -2092,12 +2100,12 @@ local function BuildMirror(parent, name, entry)
     return holder;
 end;
 
--- Right-click a control to pin it; pinned controls are mirrored here or in a floating window.
+-- Middle click or double tap a control to pin it; pinned controls are mirrored here or in a floating window.
 local function BuildFavorites(window, section, ignored, AttachHint)
     local pinned, entries, mirrors = {}, {}, {};
     local popup;
 
-    local hint = section:CreateLabel({ Text = "Right-Click Any Control To Pin It" });
+    local hint = section:CreateLabel({ Text = "Middle-Click Or Double Tap A Control To Pin It" });
     local float = section:CreateToggle({ Text = "Floating Window" });
     local list = Library.Create("Frame", { Parent = section.UI, Size = UDim2.fromScale(1, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 });
     Library.Create("UIListLayout", { Parent = list, Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder });
@@ -2110,10 +2118,38 @@ local function BuildFavorites(window, section, ignored, AttachHint)
         Library:Notify(name, 2, index and "Unpinned" or "Pinned");
     end;
 
-    local function OnRightClick(object, action)
-        object.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton2 and not activePopup then action(); end;
-        end);
+    -- middle click on PC, two quick taps on touch
+    local function OnPin(object, action)
+        local lastPress, lastTap = 0, 0;
+        local function Hook(target)
+            if not target:IsA("GuiObject") then return; end;
+            target.InputBegan:Connect(function(input)
+                local touch = input.UserInputType == Enum.UserInputType.Touch;
+                if not (touch or input.UserInputType == Enum.UserInputType.MouseButton3) or activePopup then return; end;
+                local started = os.clock();
+                if started - lastPress < .05 then return; end; -- parent and child can both see one press
+                lastPress = started;
+                if not touch then action(); return; end;
+
+                local origin, ended = input.Position, nil;
+                ended = input.Changed:Connect(function()
+                    if input.UserInputState ~= Enum.UserInputState.End then return; end;
+                    ended:Disconnect();
+                    local now = os.clock();
+                    -- holds open the sub window and drags scroll, so neither counts as a tap
+                    if now - started > .3 or (input.Position - origin).Magnitude > 15 then return; end;
+                    if now - lastTap < .4 then
+                        lastTap = 0;
+                        action();
+                    else
+                        lastTap = now;
+                    end;
+                end);
+            end);
+        end;
+        Hook(object);
+        for _, child in ipairs(object:GetDescendants()) do Hook(child); end;
+        object.DescendantAdded:Connect(Hook); -- rows are registered before their buttons exist
     end;
 
     function Refresh()
@@ -2123,12 +2159,12 @@ local function BuildFavorites(window, section, ignored, AttachHint)
             if entry and entry.object then
                 if not mirrors[name] then
                     mirrors[name] = BuildMirror(list, name, entry);
-                    OnRightClick(mirrors[name], function() Toggle(name); end);
+                    OnPin(mirrors[name], function() Toggle(name); end);
                 end;
                 mirrors[name].LayoutOrder = order;
             end;
         end;
-        hint:ChangeText(#pinned == 0 and "Right-Click Any Control To Pin It" or "Right-Click A Favorite To Unpin It");
+        hint:ChangeText(#pinned == 0 and "Middle-Click Or Double Tap A Control To Pin It" or "Middle-Click Or Double Tap A Favorite To Unpin It");
     end;
 
     float.Callback = function(enabled)
@@ -2170,12 +2206,10 @@ local function BuildFavorites(window, section, ignored, AttachHint)
         entries[name] = entry;
 
         AttachHint(row, info, function()
-            if info.HasSub then return "Right-Click For Actions"; end;
-            return table.find(pinned, name) and "Right-Click To Unpin" or "Right-Click To Pin";
+            local pin = table.find(pinned, name) and "Middle-Click Or Double Tap To Unpin" or "Middle-Click Or Double Tap To Pin";
+            return info.HasSub and "Right-Click Or Hold For Actions, " .. pin or pin;
         end);
-        OnRightClick(row, function()
-            if not info.HasSub then Toggle(name); end;
-        end);
+        OnPin(row, function() Toggle(name); end);
         -- deferred: the element is still being built when its row is first indexed
         if table.find(pinned, name) then task.defer(Refresh); end;
     end;
@@ -2222,9 +2256,27 @@ end;
 
 local function BuildThemeEditor(section, themePicker)
     local pickers = {};
+    local names = {};
+    for name in pairs(Library.Themes) do table.insert(names, name); end;
+    table.sort(names);
+
+    local function SyncPicker(name)
+        -- the consumer's own picker may not list every theme
+        if themePicker and themePicker.Value ~= name and (not themePicker.Choices or table.find(themePicker.Choices, name)) then
+            themePicker:SetValue(name, true);
+        end;
+    end;
+
+    local dropdown = section:CreateDropdown({ Text = "Theme", Choices = names, Default = Library.Theme, Flag = "buried_theme", Callback = function(name)
+        if not name then return; end;
+        Library.Theme = name;
+        SyncPicker(name);
+    end });
+
     local function ApplyCustom()
         Library.Theme = "Custom";
-        if themePicker and themePicker.Value ~= "Custom" then themePicker:SetValue("Custom", true); end;
+        dropdown:SetValue("Custom", true);
+        SyncPicker("Custom");
     end;
 
     for _, field in ipairs({ "Highlight", "Background", "Background2", "Text", "Icons" }) do
@@ -2536,6 +2588,7 @@ function Library:CreateWindow(info)
         closed = true;
 
         Maid:DoCleaning();
+        if Library.Maid then Library.Maid:DoCleaning(); end; -- tasks added by the script using the library
 
         local unloaded = {};
         for _, group in pairs(Library.Created) do
