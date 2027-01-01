@@ -227,13 +227,14 @@ Setup.Controller = function(self)
 
     function Manager:Noclip(Value)
         Loop("RenderStepped", "Noclip", Value, function()
-        for _, part in ipairs(Character:GetDescendants()) do
-            if part:IsA("BasePart") then
-                part.CanCollide = false;
+            for _, part in ipairs(Character:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = false;
+                end;
             end;
-        end;
-    end);
-
+        end);
+    end;
+    
     -- Movement
     local Recorder, Loop = self:Input(), self:Loop();
     local walkspeed, jumppower;
