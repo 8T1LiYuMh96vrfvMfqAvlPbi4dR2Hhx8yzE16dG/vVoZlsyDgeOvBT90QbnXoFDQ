@@ -374,12 +374,31 @@ Setup.Tween = function(self)
             if Hit and Hit.Instance:IsA("BasePart") and not Hit.Instance:IsA("Terrain") then
                 local Part = Hit.Instance;
                 local CFPart, Half = Part.CFrame, Part.Size / 2;
-                local Top = Part.Position.Y + math.abs(CFPart.RightVector.Y) * Half.X
-                    + math.abs(CFPart.UpVector.Y) * Half.Y + math.abs(CFPart.LookVector.Y) * Half.Z;
-                -- Keep the lift until the floor ray has crossed the leading edge.
-                if Top + 2 > P1.Y then
-                    Active.Lift = Top + 2;
-                    Active.Remaining = Hit.Distance + .1;
+                local Point = CFPart:PointToObjectSpace(Hit.Position);
+                local Direction = CFPart:VectorToObjectSpace(XDir);
+
+                local function ExitDistance(P, D, H)
+                    if math.abs(D) < 1e-6 then return math.huge; end;
+                    return (math.sign(D) * H - P) / D;
+                end;
+
+                -- shortcut: bounding-box thickness; use shape raycasts for non-box parts.
+                local Width = math.max(0, math.min(
+                    ExitDistance(Point.X, Direction.X, Half.X),
+                    ExitDistance(Point.Y, Direction.Y, Half.Y),
+                    ExitDistance(Point.Z, Direction.Z, Half.Z)
+                ));
+
+                if Width < S[1] then
+                    local OtherSide = P1 + XDir * (Hit.Distance + Width + .1);
+                    HRP.CFrame = OtherSide;
+                else
+                    local Top = Part.Position.Y + math.abs(CFPart.RightVector.Y) * Half.X + math.abs(CFPart.UpVector.Y) * Half.Y + math.abs(CFPart.LookVector.Y) * Half.Z;
+                    -- Keep the lift until the floor ray has crossed the leading edge.
+                    if Top + 2 > P1.Y then
+                        Active.Lift = Top + 2;
+                        Active.Remaining = Hit.Distance + .1;
+                    end;
                 end;
             end;
 
