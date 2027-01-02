@@ -426,8 +426,9 @@ Setup.Tween = function(self)
                 return {{P=Up,Air=true},{P=Across,Air=true}}, Cost(P,Up,S)+Cost(Up,Across,S)+Cost(Across,Goal,S);
             end;
         end;
-        -- A head-height overhang is a ledge if both legs of the climb are clear.
-        if Ceiling and Part.Position.Y-Extent(Vector3.yAxis) <= P.Y+Size.Y/2 then
+        -- Prefer a clear step up over repeatedly following a blocked walking waypoint.
+        local LowWall = Top <= P.Y + Size.Y/2 and Extent(Side) > 2;
+        if LowWall or (Ceiling and Part.Position.Y-Extent(Vector3.yAxis) <= P.Y+Size.Y/2) then
             local Route, Time = Climb();
             if Route then return Route, Time, true; end;
         end;
@@ -500,9 +501,10 @@ Setup.Tween = function(self)
         if Data.Surf and not Free(P,Size) then
             local G = Surface(P,Size,Data);
             if not G or G.Y<P.Y or G.Y-P.Y>2 or not Clear(P,G,Size) then
-                -- A shallow overlap at head height needs horizontal clearance.
+                -- Back out of shallow side or overhead contact before planning.
                 local Lower = Size - Vector3.yAxis*math.min(2,Size.Y/2);
-                if not Free(P-Vector3.yAxis*((Size.Y-Lower.Y)/2),Lower) then return; end;
+                local Core = Vector3.new(HRP.Size.X,Lower.Y,HRP.Size.Z);
+                if not Free(P-Vector3.yAxis*((Size.Y-Lower.Y)/2),Core) then return; end;
                 G = nil;
                 for _, Distance in ipairs({.25,.5,1,2}) do
                     for _, Axis in ipairs({Vector3.xAxis,-Vector3.xAxis,Vector3.zAxis,-Vector3.zAxis}) do
