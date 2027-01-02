@@ -365,6 +365,8 @@ Setup.Tween = function(self)
         local XDis, YDis = XDiff.Magnitude, math.abs(Diff.Y);
         local XDir = XDis > 0 and XDiff.Unit or Vector3.zero;
 
+        if XDis > .01 then HRP.CFrame = CFrame.lookAlong(P1, XDir); end;
+
         if Data.Surf and XDis > .01 then
             local Forward = XDir * math.min(XDis, math.max(4, StepX + 1));
             local Hit = workspace:Raycast(P1 - Vector3.yAxis * 1.8, Forward, Params)
@@ -412,11 +414,11 @@ Setup.Tween = function(self)
                 Active.Remaining -= math.min(StepX, XDis);
                 if Active.Remaining <= 0 then Active.Lift = nil; end;
             elseif XDis > StepX then
-                local Under = workspace:Raycast(P1 + Vector3.yAxis * .5, -Vector3.yAxis * 100, Params);
-                if Under then
-                    local Floor = Under.Position.Y;
-                    if Data.Floor and P1.Y > Data.Floor then Floor = math.max(Floor, Data.Floor); end;
-                    HRP.CFrame = CFrame.new(P1.X, Floor + 2, P1.Z);
+                local Under = workspace:Raycast(P1 + Vector3.yAxis * .5, -Vector3.yAxis * 5000, Params);
+                local Floor = Under and Under.Position.Y;
+                if Data.Floor and P1.Y > Data.Floor then Floor = math.max(Floor or Data.Floor, Data.Floor); end;
+                if Floor then
+                    HRP.CFrame = CFrame.new(P1.X, Floor + 2, P1.Z) * HRP.CFrame.Rotation;
                 end;
             end;
             if XDis > StepX or Active.Lift or HRP.Position.Y ~= P1.Y then
@@ -426,7 +428,7 @@ Setup.Tween = function(self)
         end;
 
         if XDis <= math.max(StepX, 1) and YDis <= math.max(StepY, 1) then
-            HRP.CFrame = CF;
+            HRP.CFrame = typeof(Data.Position) == "CFrame" and CF or CFrame.new(Target) * HRP.CFrame.Rotation;
             if Data.Extra then Data.Extra(true); end;
             if not Data.Continue then Active:Cancel(); end;
             return;
