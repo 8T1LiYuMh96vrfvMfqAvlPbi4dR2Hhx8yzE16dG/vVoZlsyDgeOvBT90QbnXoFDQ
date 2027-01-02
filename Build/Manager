@@ -418,6 +418,80 @@ Setup.Tween = function(self)
             math.abs(D.Y) / (D.Y < 0 and 1e10 or math.max(S[2], .01)));
     end;
 
+    local function Flat(Part)
+        return Part:IsA("Part") and Part.Shape == Enum.PartType.Block
+            and math.abs(Part.CFrame.UpVector.Y) > .999;
+    end;
+
+    -- Project the full character hull onto the obstacle's local axes.
+    local function Span(Part, P, Direction, Size)
+        local CF = Part.CFrame;
+        local Origin, Ray = CF:PointToObjectSpace(P), CF:VectorToObjectSpace(Direction);
+        local Half = Part.Size / 2;
+        local function Radius(Axis)
+            return (math.abs(Axis.X) * Size.X + math.abs(Axis.Y) * Size.Y + math.abs(Axis.Z) * Size.Z) / 2;
+        end;
+        local Pad = Vector3.new(Radius(CF.RightVector), Radius(CF.UpVector), Radius(CF.LookVector));
+        local function Intersect(Extents)
+            local Entry, Exit = -math.huge, math.huge;
+            for _, Axis in ipairs({"X", "Y", "Z"}) do
+                local O, D, H = Origin[Axis], Ray[Axis], Extents[Axis];
+                if math.abs(D) < .00001 then
+                    if math.abs(O) > H then return; end;
+                else
+                    local A, B = (-H - O) / D, (H - O) / D;
+                    Entry, Exit = math.max(Entry, math.min(A, B)), math.min(Exit, math.max(A, B));
+                    if Entry > Exit then return; end;
+                end;
+            end;
+            if Exit < 0 then return; end;
+            return Entry, Exit;
+        end;
+        local Entry, Exit = Intersect(Half);
+        local _, BodyExit = Intersect(Half + Pad);
+        if Entry and BodyExit then return Exit - Entry, BodyExit + .05; end;
+    end;
+
+    local function Crossing(Tween, P, Goal, Size, S, Hit, dt)
+        local Part = Hit and Hit.Instance;
+        if not Part or not Flat(Part) or not Hit.Distance then
+            Tween.Crossing = nil; return false;
+        end;
+        local Delta = Goal - P;
+        if Delta.Magnitude < .01 then return false; end;
+        local Direction = Delta.Unit;
+        local Depth, Distance = Span(Part, P, Direction, Size);
+        if not Depth or Distance > Delta.Magnitude then Tween.Crossing = nil; return false; end;
+        local Landing = P + Direction * Distance;
+        -- Include body clearance in the 0.1-second budget, not only wall thickness.
+        local Horizontal = Vector2.new(Direction.X, Direction.Z).Magnitude;
+        local Limit = math.min(Horizontal > .00001 and S[1] / Horizontal or math.huge,
+            math.abs(Direction.Y) > .00001 and S[2] / math.abs(Direction.Y) or math.huge) * .1;
+        if Depth > Limit or Distance > Limit or not Free(Landing, Size) then
+            Tween.Crossing = nil; return false;
+        end;
+        Params.FilterDescendantsInstances = {Character, Probe, Part};
+        local Safe = Clear(P, Landing, Size);
+        Refresh();
+        if not Safe then Tween.Crossing = nil; return false; end;
+        local Pending = Tween.Crossing;
+        if not Pending or Pending.Part ~= Part or (Pending.P - P).Magnitude > .05
+            or (Pending.Landing - Landing).Magnitude > .05 then
+            Pending = {Part = Part, P = P, Landing = Landing, Wait = 0};
+            Tween.Crossing = Pending;
+        end;
+        Pending.Wait += math.min(dt, .1);
+        if Pending.Wait >= 1 then
+            HRP.CFrame = CFrame.new(Landing) * HRP.CFrame.Rotation;
+            Tween.Crossing = nil;
+            Tween.CrossRest = .1;
+            Tween.Version += 1;
+            Tween.Path, Tween.Planning = nil, false;
+        end;
+        if Tween.Data.Extra then Tween.Data.Extra(false); end;
+        return true;
+    end;
+
     -- shortcut: bounded local visibility search; enlarge the budget for complex mazes.
     local function Route(Start, Goal, Size, S, Valid, Floor)
         if not Free(Start, Size) or not Free(Goal, Size) then return; end;
@@ -453,9 +527,13 @@ Setup.Tween = function(self)
                 local Min, Max = Bounds(Hit.Instance);
                 local Pad = Size / 2 + Vector3.new(.3, .3, .3);
                 local Top = Max.Y + Pad.Y;
-                Candidates[1] = Vector3.new(Node.P.X, Top, Node.P.Z);
-                Candidates[2] = Vector3.new(Goal.X, Top, Goal.Z);
-                for _, Y in ipairs({Node.P.Y, Top}) do
+                local Levels = {Node.P.Y};
+                if Flat(Hit.Instance) then
+                    Candidates[1] = Vector3.new(Node.P.X, Top, Node.P.Z);
+                    Candidates[2] = Vector3.new(Goal.X, Top, Goal.Z);
+                    Levels[2] = Top;
+                end;
+                for _, Y in ipairs(Levels) do
                     for _, X in ipairs({Min.X - Pad.X, Max.X + Pad.X}) do
                         for _, Z in ipairs({Min.Z - Pad.Z, Max.Z + Pad.Z}) do
                             Candidates[#Candidates + 1] = Vector3.new(X, Y, Z);
@@ -494,7 +572,7 @@ Setup.Tween = function(self)
 
     local function Reset(Tween)
         Tween.Version += 1;
-        Tween.Path, Tween.Planning, Tween.RetryAt = nil, false, 0;
+        Tween.Path, Tween.Planning, Tween.RetryAt, Tween.Crossing = nil, false, 0, nil;
     end;
 
     local function Plan(Tween, P, Goal, Size, S, Floor)
@@ -519,6 +597,10 @@ Setup.Tween = function(self)
         Refresh();
         Controller:NoFall();
         local Tween, Data = Active, Active.Data;
+        if Tween.CrossRest and Tween.CrossRest > 0 then
+            Tween.CrossRest = math.max(0, Tween.CrossRest - dt);
+            return;
+        end;
         if Tween.Root ~= HRP then Tween.Root = HRP; Reset(Tween); end;
         local CF = typeof(Data.Position) == "CFrame" and Data.Position or CFrame.new(Data.Position);
         local Goal, P, Size = CF.Position, HRP.Position, Hull();
@@ -546,10 +628,10 @@ Setup.Tween = function(self)
         if Data.Surf then
             if not Free(P, Size) then return; end;
             local Direct, Hit = Clear(P, Goal, Size);
+            if not Direct and Crossing(Tween, P, Goal, Size, S, Hit, dt) then return; end;
             local Path = Tween.Path;
             while Path and Path[1] and (Path[1] - P).Magnitude < .15 do table.remove(Path, 1); end;
             if not Direct and (not Path or not Path[1]) and Hit and Hit.Distance
-                and (not Hit.Instance:IsA("BasePart") or math.min(Hit.Instance.Size.X, Hit.Instance.Size.Z) > 4)
                 and Hit.Distance <= math.max(S[1] * .75, 24) then
                 Plan(Tween, P, Goal, Size, S, Data.Floor);
                 Path = Tween.Path;
@@ -564,20 +646,6 @@ Setup.Tween = function(self)
                 Destination = P + (Goal - P).Unit * Distance;
                 Tween.Path = nil;
             else
-                -- Pop onto thin walls only when the up-then-over route is clear.
-                local Part = Hit and Hit.Instance;
-                if Part and Part:IsA("BasePart") and Hit.Distance and math.min(Part.Size.X, Part.Size.Z) <= 4 then
-                    local _, Max = Bounds(Part);
-                    local Y = Max.Y + Size.Y / 2 + .3;
-                    local Up = Vector3.new(P.X, Y, P.Z);
-                    local Landing = P + (Goal - P).Unit * (Hit.Distance + math.max(Size.X, Size.Z) / 2 + .25);
-                    local Top = Vector3.new(Landing.X, Y, Landing.Z);
-                    if Y > P.Y and Clear(P, Up, Size) and Clear(Up, Top, Size) then
-                        HRP.CFrame = CFrame.new(Top) * HRP.CFrame.Rotation;
-                        Reset(Tween);
-                        return;
-                    end;
-                end;
                 do
                     Tween.Path = nil;
                     Plan(Tween, P, Goal, Size, S, Data.Floor);
