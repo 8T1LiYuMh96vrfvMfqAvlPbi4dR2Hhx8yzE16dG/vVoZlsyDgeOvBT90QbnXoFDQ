@@ -467,13 +467,23 @@ Setup.Tween = function(self)
         local Horizontal = Vector2.new(Direction.X, Direction.Z).Magnitude;
         local Limit = math.min(Horizontal > .00001 and S[1] / Horizontal or math.huge,
             math.abs(Direction.Y) > .00001 and S[2] / math.abs(Direction.Y) or math.huge) * .1;
-        if Depth > Limit or Distance > Limit or not Free(Landing, Size) then
+        if Depth > Limit or Distance - Hit.Distance > Limit or not Free(Landing, Size) then
             Tween.Crossing = nil; return false;
         end;
         Params.FilterDescendantsInstances = {Character, Probe, Part};
         local Safe = Clear(P, Landing, Size);
         Refresh();
         if not Safe then Tween.Crossing = nil; return false; end;
+        if Distance > Limit then
+            local Step = math.min(Distance - Limit + .01, Hit.Distance - .05,
+                Limit * math.min(dt, .1) / .1);
+            local Approach = P + Direction * math.max(0, Step);
+            Tween.Crossing = nil;
+            if Step <= .001 or not Clear(P, Approach, Size) then return false; end;
+            HRP.CFrame = CFrame.new(Approach) * HRP.CFrame.Rotation;
+            if Tween.Data.Extra then Tween.Data.Extra(false); end;
+            return true;
+        end;
         local Pending = Tween.Crossing;
         if not Pending or Pending.Part ~= Part or (Pending.P - P).Magnitude > .05
             or (Pending.Landing - Landing).Magnitude > .05 then
@@ -495,6 +505,31 @@ Setup.Tween = function(self)
     -- shortcut: bounded local visibility search; enlarge the budget for complex mazes.
     local function Route(Start, Goal, Size, S, Valid, Floor)
         if not Free(Start, Size) or not Free(Goal, Size) then return; end;
+        local Direct, Obstacle = Clear(Start, Goal, Size);
+        if not Direct and Obstacle and Obstacle.Instance:IsA("BasePart") then
+            local Min, Max = Bounds(Obstacle.Instance);
+            if Max.X - Min.X <= 4 and Max.Z - Min.Z <= 4 then
+                -- Small posts get a clear side route before any climbing candidates.
+                local Pad, Corners = Size / 2 + Vector3.new(.3, .3, .3), {};
+                for _, X in ipairs({Min.X - Pad.X, Max.X + Pad.X}) do
+                    for _, Z in ipairs({Min.Z - Pad.Z, Max.Z + Pad.Z}) do
+                        Corners[#Corners + 1] = Vector3.new(X, Start.Y, Z);
+                    end;
+                end;
+                local Path, Cost = nil, math.huge;
+                for _, A in ipairs(Corners) do
+                    if Clear(Start, A, Size) then
+                        for _, B in ipairs(Corners) do
+                            local Time = Travel(Start, A, S) + Travel(A, B, S) + Travel(B, Goal, S);
+                            if Time < Cost and Clear(A, B, Size) and Clear(B, Goal, Size) then
+                                Path, Cost = {A, B, Goal}, Time;
+                            end;
+                        end;
+                    end;
+                end;
+                if Path then return Path; end;
+            end;
+        end;
         local Open = {{P = Start, G = 0, F = Travel(Start, Goal, S)}};
         local Best = {};
         local Closest, Remaining = nil, Travel(Start, Goal, S);
