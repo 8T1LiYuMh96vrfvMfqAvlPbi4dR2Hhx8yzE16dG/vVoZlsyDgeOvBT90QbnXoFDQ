@@ -1,0 +1,261 @@
+-- Lunar UI example
+
+local Library = loadstring(game:HttpGet("YOUR_LUNAR_UI_LINK"))();
+local Lighting = game:GetService("Lighting");
+
+local Window = Library.new({
+    Title = "Lunar",
+    Version = "v1.0",
+    Logo = "Moon",
+    Theme = "Honey", -- Honey, Violet, Mono, Mint, Rose, Ocean, Ember, Paper
+    ToggleKey = Enum.KeyCode.RightShift,
+});
+
+-- Main: sections straight on the tab
+local Main = Window:Tab("Main", "Home");
+
+do -- Buttons and toggles
+    local Section = Main:Section("Basics", "Buttons and on/off controls");
+
+    -- With a Title: text on the left, controls on the right
+    Section:Line({
+        Title = "Buttons",
+        Desc = "Every button style",
+
+        Library.Button({ Text = "Normal", Callback = function() print("Normal"); end }),
+        Library.Button({ Text = "Accent", Style = "Accent", Icon = "Star", Callback = function() print("Accent"); end }),
+        Library.Button({ Text = "Dark", Style = "Dark", Pill = true, Callback = function() print("Dark"); end }),
+    });
+
+    -- Keep a control in a variable to use :Get() and :Set() later
+    local AutoFarm = Library.Toggle({
+        Value = false,
+        Callback = function(Value) print("Auto farm:", Value); end,
+    });
+
+    Section:Line({
+        Title = "Auto farm",
+        Desc = "A simple switch",
+        AutoFarm,
+    });
+
+    Section:Line({
+        Title = "Flip it from code",
+        Library.Button({ Text = "Flip", Callback = function() AutoFarm:Set(not AutoFarm:Get()); end }),
+    });
+
+    Section:Line({
+        Title = "Timer",
+        Library.ToggleButton({
+            Off = "Start",
+            On = "Stop",
+            Callback = function(Value) print("Running:", Value); end,
+        }),
+    });
+
+    -- Without a Title: controls share the full width. Columns makes a grid.
+    Section:Line({
+        Columns = 3,
+        Library.Check({ Text = "Coins", Value = true, Callback = function(Value) print("Coins:", Value); end }),
+        Library.Check({ Text = "Gems", Callback = function(Value) print("Gems:", Value); end }),
+        Library.Check({ Text = "Chests", Callback = function(Value) print("Chests:", Value); end }),
+    });
+end;
+
+do -- Values
+    local Section = Main:Section("Values", "Numbers, text and choices");
+
+    Section:Line({
+        Title = "Range",
+        Desc = "Click the number to type it",
+        Library.Slider({
+            Min = 0,
+            Max = 100,
+            Step = 5,
+            Value = 50,
+            Suffix = "%",
+            Callback = function(Value) print("Range:", Value); end,
+        }),
+    });
+
+    Section:Line({
+        Title = "Delay",
+        Library.Increment({
+            Value = .5,
+            Step = .1,
+            Min = 0,
+            Max = 5,
+            Suffix = "s",
+            Callback = function(Value) print("Delay:", Value); end,
+        }),
+    });
+
+    Section:Line({
+        Title = "Target",
+        Library.Dropdown({
+            Options = { "Nearest", "Lowest health", "Random" },
+            Value = "Nearest",
+            Callback = function(Value) print("Target:", Value); end,
+        }),
+    });
+
+    Section:Line({
+        Title = "Rarities",
+        Library.Dropdown({
+            Options = { "Common", "Rare", "Epic", "Legendary" },
+            Multi = true,
+            Placeholder = "None",
+            Callback = function(Values) print("Rarities:", table.concat(Values, ", ")); end,
+        }),
+    });
+
+    Section:Line({
+        Title = "Name",
+        Library.Input({
+            Placeholder = "Type here",
+            Callback = function(Text, Enter) print("Name:", Text, "Enter:", Enter); end,
+        }),
+    });
+
+    Section:Line({
+        Title = "Action key",
+        Desc = "Click, then press a key. Escape cancels.",
+        Library.Keybind({
+            Value = Enum.KeyCode.G,
+            Callback = function(Key) print("New key:", Key.Name); end,
+            Pressed = function() print("Action key pressed"); end,
+        }),
+    });
+
+    Section:Line({
+        Library.Segmented({
+            Options = { "Slow", "Normal", "Fast" },
+            Value = "Normal",
+            Callback = function(Value) print("Mode:", Value); end,
+        }),
+    });
+end;
+
+-- Visuals: split into named pages
+local Visuals = Window:Tab("Visuals", "Eye");
+
+do -- World page, two columns
+    local World = Visuals:Page("World", "Sun");
+    local Left, Right = World:Columns(2);
+
+    local OldFOV, OldTime, OldAmbient = Camera.FieldOfView, Lighting.ClockTime, Lighting.Ambient;
+
+    Left:Section("Camera"):Line({
+        Library.Slider({
+            Min = 30,
+            Max = 120,
+            Value = OldFOV,
+            Callback = function(Value) Camera.FieldOfView = Value; end,
+        }),
+    });
+
+    local Light = Right:Section("Lighting");
+    Light:Line({
+        Library.Slider({
+            Min = 0,
+            Max = 24,
+            Step = .5,
+            Value = OldTime,
+            Suffix = "h",
+            Callback = function(Value) Lighting.ClockTime = Value; end,
+        }),
+    });
+
+    Light:Line({
+        Title = "Ambient",
+        Library.Color({
+            Value = OldAmbient,
+            Callback = function(Color) Lighting.Ambient = Color; end,
+        }),
+    });
+
+    -- Anything given to Library.Maid is released by Window:Exit()
+    Library.Maid:GiveTask(function()
+        Camera.FieldOfView = OldFOV;
+        Lighting.ClockTime = OldTime;
+        Lighting.Ambient = OldAmbient;
+    end);
+end;
+
+do -- Stats page
+    local Stats = Visuals:Page("Stats", "Chart");
+
+    local FPS = Library.Stat({ Value = 0, Label = "FPS" });
+    local PlayerCount = Library.Stat({ Value = #Players:GetPlayers(), Label = "Players" });
+    Stats:Section("Live"):Line({ FPS, PlayerCount });
+
+    local Frames, Last = 0, os.clock();
+    Library.Maid:GiveTask(RunService.RenderStepped:Connect(function()
+        Frames += 1;
+        if os.clock() - Last < 1 then return; end;
+
+        FPS:Set(Frames);
+        PlayerCount:Set(#Players:GetPlayers());
+        Frames, Last = 0, os.clock();
+    end));
+
+    local Extra = Stats:Section("Extra", "Starts closed", true);
+    Extra:Line({
+        Library.Tile({ Icon = "Sword", Title = "Sword", Desc = "Common", Callback = function() print("Sword"); end }),
+        Library.Tile({ Icon = "Shield", Title = "Shield", Desc = "Rare", Callback = function() print("Shield"); end }),
+        Library.Tile({ Icon = "Crown", Title = "Crown", Desc = "Legendary", Callback = function() print("Crown"); end }),
+    });
+
+    -- Build your own control
+    Extra:Line({
+        Library.Custom({
+            Height = 40,
+            Build = function(Frame, Theme)
+                Library:ApplyFill(Frame, Theme.Box, 6, Theme.Stroke);
+                Library.Create("TextLabel", {
+                    Parent = Frame,
+                    Size = UDim2.fromScale(1, 1),
+                    Text = "Custom control",
+                    TextSize = 14,
+                    TextColor3 = Theme.Accent,
+                    FontFace = Theme.Bold,
+                });
+            end,
+        }),
+    });
+end;
+
+-- Settings
+local Settings = Window:Tab("Settings", "Settings");
+
+do
+    local Section = Settings:Section("Menu", "Themes are under the brush button at the top");
+
+    Section:Line({
+        Title = "Transparency",
+        Library.Slider({
+            Max = 90,
+            Suffix = "%",
+            Callback = function(Value) Window:SetTransparency(Value / 100); end,
+        }),
+    });
+
+    Section:Line({
+        Title = "Darken game",
+        Library.Slider({
+            Max = 90,
+            Suffix = "%",
+            Callback = function(Value) Window:SetDim(Value / 100); end,
+        }),
+    });
+
+    Section:Line({
+        Library.Text({ Text = "Right Shift hides the menu", Muted = true, Icon = "Info" }),
+    });
+
+    Section:Line({
+        Title = "Unload",
+        Desc = "Closes the menu and undoes the visuals",
+        Library.Button({ Text = "Unload", Style = "Danger", Callback = function() Window:Exit(); end }),
+    });
+end;
