@@ -389,8 +389,9 @@ Setup.Tween = function(self)
                     ExitDistance(Point.Z, Direction.Z, Half.Z)
                 ));
 
-                if Width < S[1] then
-                    local OtherSide = P1 + XDir * (Hit.Distance + Width + .1);
+                local Travel = Hit.Distance + Width + .1;
+                if Travel <= math.min(StepX, XDis) then
+                    local OtherSide = P1 + XDir * Travel;
                     HRP.CFrame += OtherSide - P1;
                     Active.Lift, Active.Remaining = nil, nil;
                     return;
