@@ -227,6 +227,28 @@ Setup.Controller = function(self)
         end;
     end;
 
+    local Start, Last;
+    function Manager:NoFall()
+        task.spawn(function()
+            Last = os.clock();
+            if not Start then
+                Start = os.clock();
+                local NoFall = Instance.new("BodyVelocity");
+                NoFall.MaxForce = vector.create(math.huge, math.huge, math.huge);
+                NoFall.Velocity = vector.zero;
+                NoFall.Parent = HRP;
+    
+                while Character and Character.Parent and os.clock()-Last<=1 do
+                    task.wait();
+                end;
+    
+                NoFall:Destroy();
+                Start=nil;
+            end;
+        end);
+    end;
+
+
     function Manager:Noclip(Value)
         Loop("RenderStepped", "Noclip", Value, function()
             for _, part in ipairs(Character:GetDescendants()) do
