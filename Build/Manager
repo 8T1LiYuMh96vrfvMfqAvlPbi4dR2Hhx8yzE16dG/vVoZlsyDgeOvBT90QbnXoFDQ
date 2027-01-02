@@ -423,20 +423,28 @@ Setup.Tween = function(self)
         if not Free(Start, Size) or not Free(Goal, Size) then return; end;
         local Open = {{P = Start, G = 0, F = Travel(Start, Goal, S)}};
         local Best = {};
+        local Closest, Remaining = nil, Travel(Start, Goal, S);
+        local function BuildPath(Node)
+            if not Node then return; end;
+            local Path = {};
+            while Node.Parent do table.insert(Path, 1, Node.P); Node = Node.Parent; end;
+            return #Path > 0 and Path or nil;
+        end;
         local function Key(P)
             return math.round(P.X * 4) .. ":" .. math.round(P.Y * 4) .. ":" .. math.round(P.Z * 4);
         end;
         Best[Key(Start)] = 0;
         for Iteration = 1, 256 do
-            if not Valid() or #Open == 0 then return; end;
+            if not Valid() then return; end;
+            if #Open == 0 then return BuildPath(Closest); end;
             local Index = 1;
             for I = 2, #Open do if Open[I].F < Open[Index].F then Index = I; end; end;
             local Node = table.remove(Open, Index);
             if (Node.P - Goal).Magnitude < .01 then
-                local Path = {};
-                while Node.Parent do table.insert(Path, 1, Node.P); Node = Node.Parent; end;
-                return Path;
+                return BuildPath(Node);
             end;
+            local Left = Travel(Node.P, Goal, S);
+            if Node.Parent and Left < Remaining - .01 then Closest, Remaining = Node, Left; end;
             local CanReach, Hit = Clear(Node.P, Goal, Size);
             local Candidates = {};
             if CanReach then
@@ -460,6 +468,13 @@ Setup.Tween = function(self)
                     Candidates[#Candidates + 1] = Node.P + D * 8;
                 end;
             end;
+            if Hit then
+                -- Nearby steps can clear compound terrain when its outer corners cannot.
+                for _, Offset in ipairs({Vector3.xAxis * 8, -Vector3.xAxis * 8,
+                    Vector3.zAxis * 8, -Vector3.zAxis * 8, Vector3.yAxis * 4}) do
+                    Candidates[#Candidates + 1] = Node.P + Offset;
+                end;
+            end;
             for _, P in ipairs(Candidates) do
                 if Floor then
                     local Minimum = math.min(Start.Y, Goal.Y, Floor + 2);
@@ -474,11 +489,29 @@ Setup.Tween = function(self)
             end;
             if Iteration % 4 == 0 then task.wait(); end;
         end;
+        return BuildPath(Closest);
     end;
 
     local function Reset(Tween)
         Tween.Version += 1;
         Tween.Path, Tween.Planning, Tween.RetryAt = nil, false, 0;
+    end;
+
+    local function Plan(Tween, P, Goal, Size, S, Floor)
+        if Tween.Planning or os.clock() < Tween.RetryAt then return; end;
+        Tween.Planning = true;
+        local Version = Tween.Version;
+        local function Valid()
+            return Active == Tween and Tween.Version == Version and HRP and HRP.Parent;
+        end;
+        task.spawn(function()
+            local Ok, Result = pcall(Route, P, Goal, Size, S, Valid, Floor);
+            if not Valid() then return; end;
+            Tween.Planning = false;
+            Tween.RetryAt = os.clock() + .1;
+            Tween.Path = Ok and Result or nil;
+            if not Ok then warn(Result); end;
+        end);
     end;
 
     local function Move(dt)
@@ -513,13 +546,23 @@ Setup.Tween = function(self)
         if Data.Surf then
             if not Free(P, Size) then return; end;
             local Direct, Hit = Clear(P, Goal, Size);
+            local Path = Tween.Path;
+            while Path and Path[1] and (Path[1] - P).Magnitude < .15 do table.remove(Path, 1); end;
+            if not Direct and (not Path or not Path[1]) and Hit and Hit.Distance
+                and (not Hit.Instance:IsA("BasePart") or math.min(Hit.Instance.Size.X, Hit.Instance.Size.Z) > 4)
+                and Hit.Distance <= math.max(S[1] * .75, 24) then
+                Plan(Tween, P, Goal, Size, S, Data.Floor);
+                Path = Tween.Path;
+            end;
             if Direct then
                 if Tween.Path or Tween.Planning then Reset(Tween); end;
+            elseif Path and Path[1] and Clear(P, Path[1], Size) then
+                Destination = Path[1];
             elseif Hit and Hit.Distance and Hit.Distance > math.max(S[1] * dt * 2, 8) then
                 -- A distant obstacle must not freeze movement on clear ground.
                 local Distance = math.min(Hit.Distance - .5, math.max(S[1] * dt * 2, 8));
                 Destination = P + (Goal - P).Unit * Distance;
-                if Tween.Path or Tween.Planning then Reset(Tween); end;
+                Tween.Path = nil;
             else
                 -- Pop onto thin walls only when the up-then-over route is clear.
                 local Part = Hit and Hit.Instance;
@@ -535,27 +578,9 @@ Setup.Tween = function(self)
                         return;
                     end;
                 end;
-                local Path = Tween.Path;
-                while Path and Path[1] and (Path[1] - P).Magnitude < .15 do table.remove(Path, 1); end;
-                if Path and Path[1] and Clear(P, Path[1], Size) then
-                    Destination = Path[1];
-                else
+                do
                     Tween.Path = nil;
-                    if not Tween.Planning and os.clock() >= Tween.RetryAt then
-                        Tween.Planning = true;
-                        local Version = Tween.Version;
-                        local function Valid()
-                            return Active == Tween and Tween.Version == Version and HRP and HRP.Parent;
-                        end;
-                        task.spawn(function()
-                            local Ok, Result = pcall(Route, P, Goal, Size, S, Valid, Data.Floor);
-                            if not Valid() then return; end;
-                            Tween.Planning = false;
-                            Tween.RetryAt = os.clock() + .5;
-                            Tween.Path = Ok and Result or nil;
-                            if not Ok then warn(Result); end;
-                        end);
-                    end;
+                    Plan(Tween, P, Goal, Size, S, Data.Floor);
                     if Data.Extra then Data.Extra(false); end;
                     return;
                 end;
@@ -567,7 +592,7 @@ Setup.Tween = function(self)
         local YTime = math.abs(D.Y) / (D.Y < 0 and 1e10 or math.max(S[2], .01));
         local Alpha = math.min(1, math.min(dt, .1) / math.max(XTime, YTime, .0001));
         local Next = P + D * Alpha;
-        if Data.Surf and not Tween.Path and not Tween.Planning
+        if Data.Surf and not Tween.Path
             and Vector2.new(Goal.X - P.X, Goal.Z - P.Z).Magnitude > math.max(S[1] * dt, 1) then
             local Ground = Surface(Next, Size, Data);
             if Ground then
