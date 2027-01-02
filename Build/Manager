@@ -391,7 +391,9 @@ Setup.Tween = function(self)
 
                 if Width < S[1] then
                     local OtherSide = P1 + XDir * (Hit.Distance + Width + .1);
-                    HRP.CFrame = Cframe.new(OtherSide);
+                    HRP.CFrame += OtherSide - P1;
+                    Active.Lift, Active.Remaining = nil, nil;
+                    return;
                 else
                     local Top = Part.Position.Y + math.abs(CFPart.RightVector.Y) * Half.X + math.abs(CFPart.UpVector.Y) * Half.Y + math.abs(CFPart.LookVector.Y) * Half.Z;
                     -- Keep the lift until the floor ray has crossed the leading edge.
