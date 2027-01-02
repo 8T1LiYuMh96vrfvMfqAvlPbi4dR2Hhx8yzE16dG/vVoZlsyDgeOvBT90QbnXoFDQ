@@ -339,8 +339,8 @@ Setup.Tween = function(self)
             + (Hum and Hum.RigType == Enum.HumanoidRigType.R6 and 2 or 0);
     end;
     local function Hull()
-        return Vector3.new(math.max(4, math.sqrt(HRP.Size.X^2 + HRP.Size.Z^2)),
-            math.max(3, Offset() * 2 - .5), math.max(4, math.sqrt(HRP.Size.X^2 + HRP.Size.Z^2)));
+        local Width = math.max(4,math.sqrt(HRP.Size.X^2 + HRP.Size.Z^2)) + .1;
+        return Vector3.new(Width,math.max(3,Offset()*2-.5),Width);
     end;
     local function Refresh()
         local Ignore = Probe and {Character, Probe} or {Character};
@@ -393,6 +393,7 @@ Setup.Tween = function(self)
     end;
     local function Reset(Tween)
         Tween.Version += 1;
+        Tween.Rejected = nil;
         Tween.Points, Tween.Planning, Tween.NextPlan = nil, false, 0;
     end;
     -- shortcut: fallback probes at most 100 studs upward and 1024 studs across.
@@ -409,7 +410,6 @@ Setup.Tween = function(self)
     end;
     local function Plan(Tween, Goal, Size)
         if Tween.Planning or os.clock() < Tween.NextPlan then return; end;
-        if Tween.Points and os.clock()-Tween.PlannedAt < 2 and (Tween.PlannedGoal-Goal).Magnitude < 4 then return; end;
         Tween.Planning = true;
         local Root, Version, Start = HRP, Tween.Version, HRP.Position;
         task.spawn(function()
@@ -417,7 +417,7 @@ Setup.Tween = function(self)
             local Ok, Err = pcall(function()
                 local A, B = Ground(Start), Ground(Goal);
                 if not A or not B then return; end;
-                Path = Pathfinding:CreatePath({AgentRadius=math.ceil(math.max(Size.X,Size.Z)/2),
+                Path = Pathfinding:CreatePath({AgentRadius=math.ceil((Size.X-.1)/2-.0001),
                     AgentHeight=math.ceil(Size.Y+.5), AgentCanJump=true, AgentCanClimb=true});
                 Path:ComputeAsync(A,B);
                 if Path.Status == Enum.PathStatus.Success then
@@ -438,10 +438,10 @@ Setup.Tween = function(self)
             Refresh();
             if not Ok then warn(Err); end;
             local Route, Time = Over(Root.Position,Goal,Size,Speed(Tween.Data));
-            if Route and Time < Around then Points = Route; end;
+            if Route and (Time < Around or Tween.Rejected) then Points = Route; end;
+            Tween.Rejected = nil;
             Tween.Points, Tween.Index = Points, 1;
             Tween.Planning, Tween.NextPlan = false, os.clock()+.25;
-            Tween.PlannedAt, Tween.PlannedGoal = os.clock(), Goal;
         end);
     end;
     local function Move(dt)
@@ -456,7 +456,14 @@ Setup.Tween = function(self)
         if Data.Surf and not Free(P,Size) then
             local G = Surface(P,Size,Data);
             if not G or G.Y<P.Y or G.Y-P.Y>2 or not Clear(P,G,Size) then return; end;
+            HRP.CFrame = CFrame.new(G) * HRP.CFrame.Rotation;
             P = G;
+        end;
+        if Data.Surf and (Goal-P).Magnitude < 8 and not Free(Goal,Size) then
+            local G = Surface(Goal,Size,Data);
+            if G and G.Y >= Goal.Y and G.Y-Goal.Y <= 2 and Free(G,Size) then
+                Goal, CF = G, CFrame.new(G)*CF.Rotation;
+            end;
         end;
         if Close(Data) and (not Data.Surf or Clear(P,Goal,Size)) then
             HRP.CFrame = CF;
@@ -464,33 +471,57 @@ Setup.Tween = function(self)
             if Active==Tween and not Data.Continue then Tween:Cancel(); end;
             return;
         end;
-        local Target, Air, Following = Goal, false, false;
-        if Data.Surf then
-            local Direct = Clear(P,Goal,Size);
-            if Direct then
-                if Tween.Points or Tween.Planning then Reset(Tween); end;
-            else
-                Plan(Tween,Goal,Size);
-                local Points = Tween.Points;
-                while Points and Points[Tween.Index] and (Points[Tween.Index].P-P).Magnitude < .15 do Tween.Index += 1; end;
-                local Point = Points and Points[Tween.Index];
-                if not Point then Tween.Points=nil; return; end;
-                Target, Air, Following = Point.P, Point.Air, true;
-                if Data.Floor then Target=Vector3.new(Target.X,math.max(Target.Y,Data.Floor+Offset()),Target.Z); end;
+        local Budget = math.clamp(dt,0,.1);
+        if Budget == 0 then return; end;
+        local Target, Air = Goal, false;
+        local Points = Data.Surf and Tween.Points;
+        while Points do
+            local Point = Points[Tween.Index];
+            if not Point then Tween.Points=nil; break; end;
+            local V = Point.P;
+            if Data.Floor then V=Vector3.new(V.X,math.max(V.Y,Data.Floor+Offset()),V.Z); end;
+            local D = V-P;
+            -- Ground projection can leave the root above or below the navmesh.
+            if Vector2.new(D.X,D.Z).Magnitude > .15 or math.abs(D.Y) > (Point.Air and .15 or 2) then
+                Target, Air = V, Point.Air;
+                break;
             end;
+            Tween.Index += 1;
         end;
-        local Rising = Data.Surf and Target.Y-P.Y>2 and Following;
-        if Rising then Target=Vector3.new(P.X,Target.Y,P.Z); end;
-        local Time = Cost(P,Target,S);
-        local Next = P:Lerp(Target,math.min(1,math.min(dt,.1)/math.max(Time,.00001)));
-        if Data.Surf and not Air and not Rising and Vector2.new(Goal.X-P.X,Goal.Z-P.Z).Magnitude > math.max(S[1]*dt,1) then
+        local D = Target-P;
+        local Flat = Vector3.new(D.X,0,D.Z);
+        local Next;
+        if Data.Surf and not Air and Flat.Magnitude > .15 then
+            local Step = Flat.Unit * math.min(Flat.Magnitude,S[1]*Budget);
+            Next = P + Step;
             local G = Surface(Next,Size,Data);
-            if G and Clear(P,G,Size) and (not Following or Clear(G,Target,Size)) then Next=G; end;
+            if G and Clear(P,G,Size) then Next=G; end;
+        else
+            Next = P:Lerp(Target,math.min(1,Budget/math.max(Cost(P,Target,S),.00001)));
         end;
-        if Data.Surf and not Clear(P,Next,Size) then
-            Tween.Points=nil;
-            Plan(Tween,Goal,Size);
-            return;
+        if Data.Surf then
+            if Air and Flat.Magnitude > .15 then
+                local G = Surface(Next,Size,Data);
+                if G and G.Y < P.Y-.1 and Clear(P,G,Size)
+                    and Clear(G,Vector3.new(Target.X,G.Y,Target.Z),Size) then
+                    Next=G;
+                    Reset(Tween);
+                end;
+            end;
+            if not Clear(P,Next,Size) then
+                Tween.Rejected = Tween.Rejected or (Tween.Points and not Air);
+                Tween.Points=nil;
+                -- Only ask the planner about nearby ground, even on long trips.
+                local ToGoal = Goal-P;
+                local LocalGoal = Goal;
+                if ToGoal.Magnitude > 128 then
+                    local Ahead = P + ToGoal.Unit*128;
+                    LocalGoal = Surface(Ahead,Size,Data) or Ahead;
+                end;
+                Plan(Tween,LocalGoal,Size);
+                return;
+            end;
+            if Tween.Planning then Reset(Tween); end;
         end;
         HRP.CFrame = CFrame.new(Next)*HRP.CFrame.Rotation;
         if Data.Extra then Data.Extra(false); end;
