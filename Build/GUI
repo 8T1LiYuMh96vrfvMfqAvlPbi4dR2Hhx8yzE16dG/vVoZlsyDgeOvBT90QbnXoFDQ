@@ -101,7 +101,7 @@ local Library = {
         },
         ["Paper"] = {
             ["Background"] = RGB(236, 238, 243),
-            ["Card"] = RGB(255, 255, 255),
+            ["Card"] = RGB(253, 253, 253),
             ["Panel"] = RGB(244, 246, 250),
             ["Box"] = RGB(226, 230, 238),
             ["Button"] = RGB(216, 222, 233),
@@ -1881,7 +1881,10 @@ do -- Appearance
         self.Scale.Scale = self.FittedScale;
     end;
 
+    -- No argument flips it
     function Window:SetOpen(Open)
+        if Open == nil then Open = not self.Open; end;
+
         self.Open = Open;
         self:ClosePopup();
         self.Reopen.Visible = not Open;
@@ -2408,7 +2411,7 @@ function Window:Exit()
     Maid:DoCleaning();
 end;
 
--- Library.new{Title, Version?, Logo?, Size?, ToggleKey?, Theme = name | {overrides}, Parent?}
+-- Library.new{Title, Version?, Logo?, Size?, ToggleKey?, Theme = name | {overrides}}
 function Library.new(WINFO)
     WINFO = WINFO or {};
 
@@ -2505,7 +2508,7 @@ function Library.new(WINFO)
     nWindow:SetOpen(true);
 
     Maid:GiveTask(InputService:Bind((WINFO.ToggleKey or Enum.KeyCode.RightShift).Name, function()
-        nWindow:SetOpen(not nWindow.Open);
+        nWindow:SetOpen();
     end));
 
     return nWindow;
