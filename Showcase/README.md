@@ -72,14 +72,13 @@ Every option can be left out.
 | `Size` | Vector2 | `600, 440` | Window size. It shrinks to fit small screens. |
 | `ToggleKey` | KeyCode | `RightShift` | Key that hides and shows the menu |
 | `Theme` | string or table | `"Honey"` | A theme name, or a table of colors to change. See [Themes](#themes). |
-| `Parent` | Instance | `PlayerGui` | Where the ScreenGui goes |
 
 ### Window functions
 
 | Function | What it does |
 | --- | --- |
 | `Window:Tab(Name, Icon?)` | Adds a tab and returns it |
-| `Window:SetOpen(Open)` | Shows (`true`) or hides (`false`) the menu |
+| `Window:SetOpen(Open?)` | Shows (`true`) or hides (`false`) the menu. Leave it empty to flip between the two. |
 | `Window:SetTheme(Name)` | Changes the theme |
 | `Window:SetTransparency(Amount)` | Window background: `0` is solid, `1` is see-through |
 | `Window:SetDim(Amount)` | Darkens the game behind the menu, `0` to `1` |
@@ -693,6 +692,20 @@ Loading Lunar UI also loads its Manager, which sets these globals. You can use t
 | `Camera`, `Mouse`, `PlayerGui`, `Backpack` | The same as in Roblox |
 
 The character globals may not be set yet if your character is still loading.
+
+### Manager tools
+
+The Manager itself is in `Library.Setup`, so you can use its tools without loading it again:
+
+```lua
+local Input = Library.Setup:Input();
+local Loop = Library.Setup:Loop();
+
+Library.Maid:GiveTask(Input:Bind("F", function() print("F pressed"); end));
+
+Loop("Heartbeat", "MyLoop", true, function(dt) end);
+Library.Maid:GiveTask(function() Loop("Heartbeat", "MyLoop", false); end);
+```
 
 ## Common questions
 
