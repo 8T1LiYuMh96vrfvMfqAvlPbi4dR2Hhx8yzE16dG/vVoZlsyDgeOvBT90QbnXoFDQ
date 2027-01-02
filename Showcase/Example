@@ -1,6 +1,6 @@
 -- Lunar UI example
 
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/8T1LiYuMh96vrfvMfqAvlPbi4dR2Hhx8yzE16dG/vVoZlsyDgeOvBT90QbnXoFDQ/refs/heads/main/Build/GUI"))();
+local Library = loadstring(game:HttpGet("YOUR_LUNAR_UI_LINK"))();
 local Lighting = game:GetService("Lighting");
 
 local Window = Library.new({
