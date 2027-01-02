@@ -318,7 +318,7 @@ end;
 
 Setup.Tween = function(self)
     if Called.Tween then return Called.Tween; end;
-    local Manager, Active = {}, nil;
+    local Manager, Active, Probe = {}, nil, nil;
     Called.Tween = Manager;
     local Controller = Setup:Controller();
     local Params, Overlap = RaycastParams.new(), OverlapParams.new();
@@ -335,8 +335,8 @@ Setup.Tween = function(self)
     end;
 
     local function Refresh()
-        Params.FilterDescendantsInstances = {Character};
-        Overlap.FilterDescendantsInstances = {Character};
+        Params.FilterDescendantsInstances = Probe and {Character, Probe} or {Character};
+        Overlap.FilterDescendantsInstances = Probe and {Character, Probe} or {Character};
         Params.CollisionGroup = HRP.CollisionGroup;
         Overlap.CollisionGroup = HRP.CollisionGroup;
     end;
@@ -348,8 +348,37 @@ Setup.Tween = function(self)
         return Vector3.new(math.max(4, Radius), math.max(3, Height - .5), math.max(4, Radius));
     end;
 
+    local function Occupied(P, Size)
+        if not Probe then
+            Probe = Instance.new("Part");
+            Probe.Name = "SurfClearanceProbe";
+            Probe.Anchored, Probe.CanCollide, Probe.CanTouch, Probe.CanQuery = true, false, false, false;
+            Probe.Transparency = 1;
+            Probe.Parent = workspace;
+            Refresh();
+        end;
+        Probe.Size, Probe.CFrame = Size, CFrame.new(P);
+        return workspace:GetPartsInPart(Probe, Overlap)[1];
+    end;
+
     local function Free(P, Size)
-        return #workspace:GetPartBoundsInBox(CFrame.new(P), Size, Overlap) == 0;
+        return Occupied(P, Size) == nil;
+    end;
+
+    local function Surface(P, Size, Data)
+        local Hum = Character:FindFirstChildOfClass("Humanoid");
+        local Offset = math.max(Size.Y / 2 + .25, HRP.Size.Y / 2 + (Hum and Hum.HipHeight or 2));
+        local Y;
+        for _, OffsetXZ in ipairs({Vector3.zero,
+            Vector3.new(Size.X / 2, 0, Size.Z / 2), Vector3.new(-Size.X / 2, 0, Size.Z / 2),
+            Vector3.new(Size.X / 2, 0, -Size.Z / 2), Vector3.new(-Size.X / 2, 0, -Size.Z / 2)}) do
+            local Hit = workspace:Raycast(P + OffsetXZ + Vector3.yAxis * .5, -Vector3.yAxis * 100.5, Params);
+            if Hit and Hit.Normal.Y > .5 then Y = math.max(Y or -math.huge, Hit.Position.Y + Offset); end;
+        end;
+        if Data.Floor and P.Y > Data.Floor then
+            Y = math.max(Y or -math.huge, Data.Floor + Offset);
+        end;
+        return Y and Vector3.new(P.X, Y, P.Z) or nil;
     end;
 
     local function Clear(A, B, Size)
@@ -361,8 +390,8 @@ Setup.Tween = function(self)
             local Hit = Step.Magnitude > .001 and workspace:Blockcast(CFrame.new(From), Size, Step, Params);
             if Hit then return false, Hit; end;
         end;
-        local Parts = workspace:GetPartBoundsInBox(CFrame.new(B), Size, Overlap);
-        if Parts[1] then return false, {Instance = Parts[1], Position = B}; end;
+        local Part = Occupied(B, Size);
+        if Part then return false, {Instance = Part, Position = B}; end;
         return true;
     end;
 
@@ -461,6 +490,19 @@ Setup.Tween = function(self)
         local CF = typeof(Data.Position) == "CFrame" and Data.Position or CFrame.new(Data.Position);
         local Goal, P, Size = CF.Position, HRP.Position, Hull();
         local S = Speed(Data);
+        if Data.Surf and not Free(Goal, Size) then
+            local Ground = Surface(Goal, Size, Data);
+            if Ground and Ground.Y > Goal.Y and Ground.Y - Goal.Y <= 2 and Free(Ground, Size) then
+                CF, Goal = CFrame.new(Ground) * CF.Rotation, Ground;
+            end;
+        end;
+        if Data.Surf and not Free(P, Size) then
+            local Ground = Surface(P, Size, Data);
+            if Ground and Ground.Y > P.Y and Ground.Y - P.Y <= 2 and Clear(P, Ground, Size) then
+                HRP.CFrame = CFrame.new(Ground) * HRP.CFrame.Rotation;
+                P = Ground;
+            end;
+        end;
         if Close(Data) and (not Data.Surf or (Free(P, Size) and Clear(P, Goal, Size))) then
             HRP.CFrame = CF;
             if Data.Extra then Data.Extra(true); end;
@@ -520,6 +562,18 @@ Setup.Tween = function(self)
         local YTime = math.abs(D.Y) / (D.Y < 0 and 1e10 or math.max(S[2], .01));
         local Alpha = math.min(1, math.min(dt, .1) / math.max(XTime, YTime, .0001));
         local Next = P + D * Alpha;
+        if Data.Surf and not Tween.Path and not Tween.Planning
+            and Vector2.new(Goal.X - P.X, Goal.Z - P.Z).Magnitude > math.max(S[1] * dt, 1) then
+            local Ground = Surface(Next, Size, Data);
+            if Ground then
+                -- Drop only along a clear sweep; retain height until the body clears an edge.
+                if Clear(P, Ground, Size) then
+                    Next = Ground;
+                else
+                    Next = Vector3.new(Next.X, P.Y, Next.Z);
+                end;
+            end;
+        end;
         if not Data.Surf then
             local Horizontal = XZ.Magnitude > 0 and XZ.Unit * math.min(S[1] * dt, XZ.Magnitude) or Vector3.zero;
             local Vertical = math.sign(D.Y) * math.min((D.Y < 0 and 1e10 or S[2]) * dt, math.abs(D.Y));
@@ -548,6 +602,7 @@ Setup.Tween = function(self)
             self.Version += 1;
             if self.Connection then self.Connection:Disconnect(); self.Connection = nil; end;
             if Active == self then Active = nil; end;
+            if Probe then Probe:Destroy(); Probe = nil; end;
         end;
         function Tween:ChangeSpeed(Value)
             if Value then self.Data.Speed = Value; end;
