@@ -427,7 +427,7 @@ Setup.Tween = function(self)
             return math.round(P.X * 4) .. ":" .. math.round(P.Y * 4) .. ":" .. math.round(P.Z * 4);
         end;
         Best[Key(Start)] = 0;
-        for Iteration = 1, 80 do
+        for Iteration = 1, 256 do
             if not Valid() or #Open == 0 then return; end;
             local Index = 1;
             for I = 2, #Open do if Open[I].F < Open[Index].F then Index = I; end; end;
@@ -514,6 +514,11 @@ Setup.Tween = function(self)
             if not Free(P, Size) then return; end;
             local Direct, Hit = Clear(P, Goal, Size);
             if Direct then
+                if Tween.Path or Tween.Planning then Reset(Tween); end;
+            elseif Hit and Hit.Distance and Hit.Distance > math.max(S[1] * dt * 2, 8) then
+                -- A distant obstacle must not freeze movement on clear ground.
+                local Distance = math.min(Hit.Distance - .5, math.max(S[1] * dt * 2, 8));
+                Destination = P + (Goal - P).Unit * Distance;
                 if Tween.Path or Tween.Planning then Reset(Tween); end;
             else
                 -- Pop onto thin walls only when the up-then-over route is clear.
