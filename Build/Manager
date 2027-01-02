@@ -390,7 +390,7 @@ Setup.Tween = function(self)
                 ));
 
                 local Travel = Hit.Distance + Width + .1;
-                if Travel <= S[1] / 10 then
+                if Travel <= S[1] / 8 then
                     local OtherSide = P1 + XDir * Travel;
                     HRP.CFrame += OtherSide - P1;
                     Active.Lift, Active.Remaining = nil, nil;
