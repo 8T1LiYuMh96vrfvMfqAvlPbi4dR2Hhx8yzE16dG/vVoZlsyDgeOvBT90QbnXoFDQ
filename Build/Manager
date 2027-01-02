@@ -318,168 +318,248 @@ end;
 
 Setup.Tween = function(self)
     if Called.Tween then return Called.Tween; end;
-    local Manager, Storage = {}, {};
+    local Manager, Active = {}, nil;
     Called.Tween = Manager;
-
     local Controller = Setup:Controller();
-
-    local Params = RaycastParams.new();
-    Params.FilterDescendantsInstances = {Character};
-    Params.FilterType = Enum.RaycastFilterType.Blacklist;
+    local Params, Overlap = RaycastParams.new(), OverlapParams.new();
+    Params.FilterType = Enum.RaycastFilterType.Exclude;
     Params.RespectCanCollide = true;
     Params.IgnoreWater = true;
+    Overlap.FilterType = Enum.RaycastFilterType.Exclude;
+    Overlap.RespectCanCollide = true;
+    Overlap.MaxParts = 1;
 
     local function Speed(Data)
-        local Value = Data.Speed or 24;
-        return typeof(Value) == "table" and Value or {Value, Value};
+        local S = Data.Speed or 24;
+        return typeof(S) == "table" and S or {S, S};
+    end;
+
+    local function Refresh()
+        Params.FilterDescendantsInstances = {Character};
+        Overlap.FilterDescendantsInstances = {Character};
+        Params.CollisionGroup = HRP.CollisionGroup;
+        Overlap.CollisionGroup = HRP.CollisionGroup;
+    end;
+
+    local function Hull()
+        local Hum = Character:FindFirstChildOfClass("Humanoid");
+        local Height = HRP.Size.Y + (Hum and Hum.HipHeight * 2 or 4);
+        local Radius = math.sqrt(HRP.Size.X ^ 2 + HRP.Size.Z ^ 2);
+        return Vector3.new(math.max(4, Radius), math.max(3, Height - .5), math.max(4, Radius));
+    end;
+
+    local function Free(P, Size)
+        return #workspace:GetPartBoundsInBox(CFrame.new(P), Size, Overlap) == 0;
+    end;
+
+    local function Clear(A, B, Size)
+        local Delta = B - A;
+        local Count = math.max(1, math.ceil(Delta.Magnitude / 512));
+        for I = 1, Count do
+            local From = A + Delta * ((I - 1) / Count);
+            local Step = Delta / Count;
+            local Hit = Step.Magnitude > .001 and workspace:Blockcast(CFrame.new(From), Size, Step, Params);
+            if Hit then return false, Hit; end;
+        end;
+        local Parts = workspace:GetPartBoundsInBox(CFrame.new(B), Size, Overlap);
+        if Parts[1] then return false, {Instance = Parts[1], Position = B}; end;
+        return true;
+    end;
+
+    local function Bounds(Part)
+        local Min, Max = Vector3.new(math.huge, math.huge, math.huge), Vector3.new(-math.huge, -math.huge, -math.huge);
+        for X = -1, 1, 2 do for Y = -1, 1, 2 do for Z = -1, 1, 2 do
+            local P = Part.CFrame:PointToWorldSpace(Part.Size * Vector3.new(X, Y, Z) / 2);
+            Min = Vector3.new(math.min(Min.X, P.X), math.min(Min.Y, P.Y), math.min(Min.Z, P.Z));
+            Max = Vector3.new(math.max(Max.X, P.X), math.max(Max.Y, P.Y), math.max(Max.Z, P.Z));
+        end; end; end;
+        return Min, Max;
     end;
 
     local function Close(Data)
-        local Target = Data.Position;
-        Target = typeof(Target) == "CFrame" and Target.Position or Target;
+        local P = typeof(Data.Position) == "CFrame" and Data.Position.Position or Data.Position;
+        local D, S = P - HRP.Position, Speed(Data);
+        return Vector2.new(D.X, D.Z).Magnitude <= math.max(S[1] / 100, 1)
+            and math.abs(D.Y) <= math.max(S[2] / 100, 1);
+    end;
 
-        local Difference = Target - HRP.Position;
-        local S = Speed(Data);
+    local function Travel(A, B, S)
+        local D = B - A;
+        return math.max(Vector2.new(D.X, D.Z).Magnitude / math.max(S[1], .01),
+            math.abs(D.Y) / (D.Y < 0 and 1e10 or math.max(S[2], .01)));
+    end;
 
-        return Vector2.new(Difference.X, Difference.Z).Magnitude <= math.max(S[1] / 100, 1)
-            and math.abs(Difference.Y) <= math.max(S[2] / 100, 1);
+    -- shortcut: bounded local visibility search; enlarge the budget for complex mazes.
+    local function Route(Start, Goal, Size, S, Valid, Floor)
+        if not Free(Start, Size) or not Free(Goal, Size) then return; end;
+        local Open = {{P = Start, G = 0, F = Travel(Start, Goal, S)}};
+        local Best = {};
+        local function Key(P)
+            return math.round(P.X * 4) .. ":" .. math.round(P.Y * 4) .. ":" .. math.round(P.Z * 4);
+        end;
+        Best[Key(Start)] = 0;
+        for Iteration = 1, 80 do
+            if not Valid() or #Open == 0 then return; end;
+            local Index = 1;
+            for I = 2, #Open do if Open[I].F < Open[Index].F then Index = I; end; end;
+            local Node = table.remove(Open, Index);
+            if (Node.P - Goal).Magnitude < .01 then
+                local Path = {};
+                while Node.Parent do table.insert(Path, 1, Node.P); Node = Node.Parent; end;
+                return Path;
+            end;
+            local CanReach, Hit = Clear(Node.P, Goal, Size);
+            local Candidates = {};
+            if CanReach then
+                Candidates[1] = Goal;
+            elseif Hit and Hit.Instance:IsA("BasePart") then
+                local Min, Max = Bounds(Hit.Instance);
+                local Pad = Size / 2 + Vector3.new(.3, .3, .3);
+                local Top = Max.Y + Pad.Y;
+                Candidates[1] = Vector3.new(Node.P.X, Top, Node.P.Z);
+                Candidates[2] = Vector3.new(Goal.X, Top, Goal.Z);
+                for _, Y in ipairs({Node.P.Y, Top}) do
+                    for _, X in ipairs({Min.X - Pad.X, Max.X + Pad.X}) do
+                        for _, Z in ipairs({Min.Z - Pad.Z, Max.Z + Pad.Z}) do
+                            Candidates[#Candidates + 1] = Vector3.new(X, Y, Z);
+                        end;
+                    end;
+                end;
+            elseif Hit then
+                -- Terrain has no useful finite part bounds.
+                for _, D in ipairs({Vector3.xAxis, -Vector3.xAxis, Vector3.zAxis, -Vector3.zAxis, Vector3.yAxis}) do
+                    Candidates[#Candidates + 1] = Node.P + D * 8;
+                end;
+            end;
+            for _, P in ipairs(Candidates) do
+                if Floor then
+                    local Minimum = math.min(Start.Y, Goal.Y, Floor + 2);
+                    P = Vector3.new(P.X, math.max(P.Y, Minimum), P.Z);
+                end;
+                local G, K = Node.G + Travel(Node.P, P, S), Key(P);
+                if (P - Node.P).Magnitude > .01 and (not Best[K] or G < Best[K])
+                    and Free(P, Size) and Clear(Node.P, P, Size) then
+                    Best[K] = G;
+                    Open[#Open + 1] = {P = P, G = G, F = G + Travel(P, Goal, S), Parent = Node};
+                end;
+            end;
+            if Iteration % 4 == 0 then task.wait(); end;
+        end;
+    end;
+
+    local function Reset(Tween)
+        Tween.Version += 1;
+        Tween.Path, Tween.Planning, Tween.RetryAt = nil, false, 0;
     end;
 
     local function Move(dt)
+        if not Active or not HRP or not HRP.Parent or not Character then return; end;
+        Refresh();
         Controller:NoFall();
-
-        local Active = Storage.Active;
-        local Data = Active.Data;
-        local Target = Data.Position;
-        local CF = typeof(Target) == "CFrame" and Target or CFrame.new(Target);
-
-        Target = CF.Position;
-
+        local Tween, Data = Active, Active.Data;
+        if Tween.Root ~= HRP then Tween.Root = HRP; Reset(Tween); end;
+        local CF = typeof(Data.Position) == "CFrame" and Data.Position or CFrame.new(Data.Position);
+        local Goal, P, Size = CF.Position, HRP.Position, Hull();
         local S = Speed(Data);
-        local P1 = HRP.Position;
-        local P2 = Storage.Temporary or Target;
-
-        if P2.Y < P1.Y then S[2] = 1e10; end;
-
-        local StepX, StepY = S[1] * dt, S[2] * dt;
-        local Diff = P2 - P1;
-        local XDiff = Vector3.new(Diff.X, 0, Diff.Z);
-        local XDis, YDis = XDiff.Magnitude, math.abs(Diff.Y);
-        local XDir = XDis > 0 and XDiff.Unit or Vector3.zero;
-        local YDir = math.sign(Diff.Y);
-
-        if XDis <= math.max(StepX, 1) and YDis <= math.max(StepY, 1) then
-            if not Storage.Temporary then
-                HRP.CFrame = CF;
-                if Data.Extra then Data.Extra(true); end;
-                if not Data.Continue then Active:Cancel(); end;
-                return;
-            end;
-
-            HRP.CFrame = CFrame.new(P2);
-            Storage.Temporary = nil;
+        if Close(Data) and (not Data.Surf or (Free(P, Size) and Clear(P, Goal, Size))) then
+            HRP.CFrame = CF;
+            if Data.Extra then Data.Extra(true); end;
+            if Active == Tween and not Data.Continue then Tween:Cancel(); end;
+            return;
         end;
-
-        if Data.Surf and XDis > StepX then
-            local Hit = workspace:Raycast(
-                P1 - Vector3.new(0, HRP.Size.Y / 2, 0),
-                XDir * math.max(StepX, 4),
-                Params
-            );
-
-            if Hit then
-                local Top = Hit.Position.Y;
-
-                if Top - P1.Y <= math.max(StepY, 1) then
-                    HRP.CFrame = CFrame.new(P1.X, Top + 1, P1.Z);
-                else
-                    Storage.Temporary = Vector3.new(Hit.Position.X, Top + 1, Hit.Position.Z) - XDir * 2;
-                end;
+        local Destination = Goal;
+        if Data.Surf then
+            if not Free(P, Size) then return; end;
+            local Direct, Hit = Clear(P, Goal, Size);
+            if Direct then
+                if Tween.Path or Tween.Planning then Reset(Tween); end;
             else
-                local Under = workspace:Raycast(P1 + Vector3.yAxis * 10, -Vector3.yAxis * 100, Params);
-
-                if Under then
-                    local Above = 2;
-                    if Data.Floor and P1.Y > Data.Floor then
-                        Above += math.max(0, Data.Floor - Under.Position.Y);
+                -- Pop onto thin walls only when the up-then-over route is clear.
+                local Part = Hit and Hit.Instance;
+                if Part and Part:IsA("BasePart") and Hit.Distance and math.min(Part.Size.X, Part.Size.Z) <= 4 then
+                    local _, Max = Bounds(Part);
+                    local Y = Max.Y + Size.Y / 2 + .3;
+                    local Up = Vector3.new(P.X, Y, P.Z);
+                    local Landing = P + (Goal - P).Unit * (Hit.Distance + math.max(Size.X, Size.Z) / 2 + .25);
+                    local Top = Vector3.new(Landing.X, Y, Landing.Z);
+                    if Y > P.Y and Clear(P, Up, Size) and Clear(Up, Top, Size) then
+                        HRP.CFrame = CFrame.new(Top) * HRP.CFrame.Rotation;
+                        Reset(Tween);
+                        return;
                     end;
-                    HRP.CFrame = CFrame.new(Under.Position + Vector3.yAxis * Above);
+                end;
+                local Path = Tween.Path;
+                while Path and Path[1] and (Path[1] - P).Magnitude < .15 do table.remove(Path, 1); end;
+                if Path and Path[1] and Clear(P, Path[1], Size) then
+                    Destination = Path[1];
+                else
+                    Tween.Path = nil;
+                    if not Tween.Planning and os.clock() >= Tween.RetryAt then
+                        Tween.Planning = true;
+                        local Version = Tween.Version;
+                        local function Valid()
+                            return Active == Tween and Tween.Version == Version and HRP and HRP.Parent;
+                        end;
+                        task.spawn(function()
+                            local Ok, Result = pcall(Route, P, Goal, Size, S, Valid, Data.Floor);
+                            if not Valid() then return; end;
+                            Tween.Planning = false;
+                            Tween.RetryAt = os.clock() + .5;
+                            Tween.Path = Ok and Result or nil;
+                            if not Ok then warn(Result); end;
+                        end);
+                    end;
+                    if Data.Extra then Data.Extra(false); end;
+                    return;
                 end;
             end;
         end;
-
-        P1 = HRP.Position;
-        P2 = Storage.Temporary or Target;
-        Diff = P2 - P1;
-
-        XDiff = Vector3.new(Diff.X, 0, Diff.Z);
-        XDis, YDis = XDiff.Magnitude, math.abs(Diff.Y);
-        XDir = XDis > 0 and XDiff.Unit or Vector3.zero;
-
-        local Translation = XDir * math.min(StepX, XDis);
-
-        if not Data.Surf or XDis <= math.max(StepX, 1) then
-            Translation += Vector3.yAxis * (math.sign(Diff.Y) * math.min(StepY, YDis));
+        local D = Destination - P;
+        local XZ = Vector3.new(D.X, 0, D.Z);
+        local XTime = XZ.Magnitude / math.max(S[1], .01);
+        local YTime = math.abs(D.Y) / (D.Y < 0 and 1e10 or math.max(S[2], .01));
+        local Alpha = math.min(1, math.min(dt, .1) / math.max(XTime, YTime, .0001));
+        local Next = P + D * Alpha;
+        if not Data.Surf then
+            local Horizontal = XZ.Magnitude > 0 and XZ.Unit * math.min(S[1] * dt, XZ.Magnitude) or Vector3.zero;
+            local Vertical = math.sign(D.Y) * math.min((D.Y < 0 and 1e10 or S[2]) * dt, math.abs(D.Y));
+            Next = P + Horizontal + Vector3.yAxis * Vertical;
         end;
-
-        HRP.CFrame += Translation;
+        if Data.Surf and not Clear(P, Next, Size) then Reset(Tween); return; end;
+        HRP.CFrame = CFrame.new(Next) * HRP.CFrame.Rotation;
+        if Data.Extra then Data.Extra(false); end;
     end;
 
     function Manager:Create(Data)
         if not Data or not Data.Position then return; end;
-
-        local Active = Storage.Active;
-
         if Active then
-            if (Active.Data.Priority or 0) > (Data.Priority or 0) then
-                Controller:NoFall();
-                return;
-            end;
-
+            if (Active.Data.Priority or 0) > (Data.Priority or 0) then Controller:NoFall(); return; end;
+            local Old = Active.Data;
+            local A = typeof(Old.Position) == "CFrame" and Old.Position.Position or Old.Position;
+            local B = typeof(Data.Position) == "CFrame" and Data.Position.Position or Data.Position;
+            if (A - B).Magnitude > 1 or Old.Surf ~= Data.Surf then Reset(Active); end;
             Active:ChangeSpeed(Data.Speed);
-            Active.Data.Position = Data.Position;
-            Active.Data.Continue = Data.Continue;
-
-            local Result = Close(Active.Data);
-            if Data.Extra then Data.Extra(Result); end;
-            return Result;
+            Old.Position, Old.Continue, Old.Extra = Data.Position, Data.Continue, Data.Extra;
+            Old.Surf, Old.Floor, Old.Priority = Data.Surf, Data.Floor, Data.Priority;
+            return Close(Old);
         end;
-
-        Storage.Temporary = nil;
-
-        local Tween = {Data = Data};
-
+        local Tween = {Data = Data, Version = 0, RetryAt = 0};
         function Tween:Cancel()
-            if self.Connection then
-                self.Connection:Disconnect();
-                self.Connection = nil;
-            end;
-            if Storage.Active == self then Storage.Active = nil; end;
+            self.Version += 1;
+            if self.Connection then self.Connection:Disconnect(); self.Connection = nil; end;
+            if Active == self then Active = nil; end;
         end;
-
         function Tween:ChangeSpeed(Value)
             if Value then self.Data.Speed = Value; end;
         end;
-
-        function Tween:isClose()
-            return Close(self.Data);
-        end;
-
-        Storage.Active = Tween;
+        function Tween:isClose() return Close(self.Data); end;
+        Active = Tween;
         Tween.Connection = RSV.Heartbeat:Connect(Move);
-
         return Tween:isClose();
     end;
 
-    function Manager:GetActive()
-        return Storage.Active;
-    end;
-
-    function Manager:Cancel()
-        local Active = Storage.Active;
-        if Active then Active:Cancel(); end;
-    end;
-
+    function Manager:GetActive() return Active; end;
+    function Manager:Cancel() if Active then Active:Cancel(); end; end;
     return Manager;
 end;
 
