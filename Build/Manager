@@ -357,65 +357,58 @@ Setup.Tween = function(self)
 
         local S = Speed(Data);
         local P1 = HRP.Position;
-        local P2 = Storage.Temporary or Target;
 
-        if P2.Y < P1.Y then S[2] = 1e10; end;
-
-        local StepX, StepY = S[1] * dt, S[2] * dt;
-        local Diff = P2 - P1;
+        local StepX = S[1] * dt;
+        local StepY = (Target.Y < P1.Y and 1e10 or S[2]) * dt;
+        local Diff = Target - P1;
         local XDiff = Vector3.new(Diff.X, 0, Diff.Z);
         local XDis, YDis = XDiff.Magnitude, math.abs(Diff.Y);
         local XDir = XDis > 0 and XDiff.Unit or Vector3.zero;
-        local YDir = math.sign(Diff.Y);
 
-        if XDis <= math.max(StepX, 1) and YDis <= math.max(StepY, 1) then
-            if not Storage.Temporary then
-                HRP.CFrame = CF;
-                if Data.Extra then Data.Extra(true); end;
-                if not Data.Continue then Active:Cancel(); end;
+        if Data.Surf and XDis > .01 then
+            local Forward = XDir * math.min(XDis, math.max(4, StepX + 1));
+            local Hit = workspace:Raycast(P1 - Vector3.yAxis * 1.8, Forward, Params)
+                or workspace:Raycast(P1, Forward, Params)
+                or workspace:Raycast(P1 + Vector3.yAxis * 2, Forward, Params);
+
+            if Hit and Hit.Instance:IsA("BasePart") and not Hit.Instance:IsA("Terrain") then
+                local Part = Hit.Instance;
+                local CFPart, Half = Part.CFrame, Part.Size / 2;
+                local Top = Part.Position.Y + math.abs(CFPart.RightVector.Y) * Half.X
+                    + math.abs(CFPart.UpVector.Y) * Half.Y + math.abs(CFPart.LookVector.Y) * Half.Z;
+                -- Keep the lift until the floor ray has crossed the leading edge.
+                if Top + 2 > P1.Y then
+                    Active.Lift = Top + 2;
+                    Active.Remaining = Hit.Distance + .1;
+                end;
+            end;
+
+            if Active.Lift then
+                local Rise = math.min(math.max(0, Active.Lift - P1.Y), S[2] * dt);
+                HRP.CFrame += Vector3.yAxis * Rise;
+                if HRP.Position.Y < Active.Lift - .001 then return; end;
+                Active.Remaining -= math.min(StepX, XDis);
+                if Active.Remaining <= 0 then Active.Lift = nil; end;
+            elseif XDis > StepX then
+                local Under = workspace:Raycast(P1 + Vector3.yAxis * .5, -Vector3.yAxis * 100, Params);
+                if Under then
+                    local Floor = Under.Position.Y;
+                    if Data.Floor and P1.Y > Data.Floor then Floor = math.max(Floor, Data.Floor); end;
+                    HRP.CFrame = CFrame.new(P1.X, Floor + 2, P1.Z);
+                end;
+            end;
+            if XDis > StepX or Active.Lift or HRP.Position.Y ~= P1.Y then
+                HRP.CFrame += XDir * math.min(StepX, XDis);
                 return;
             end;
-
-            HRP.CFrame = CFrame.new(P2);
-            Storage.Temporary = nil;
         end;
 
-        if Data.Surf and XDis > StepX then
-            local Hit = workspace:Raycast(
-                P1 - Vector3.new(0, HRP.Size.Y / 2, 0),
-                XDir * math.max(StepX, 4),
-                Params
-            );
-
-            if Hit then
-                local Top = Hit.Position.Y;
-
-                if Top - P1.Y <= math.max(StepY, 1) then
-                    HRP.CFrame = CFrame.new(P1.X, Top + 1, P1.Z);
-                else
-                    Storage.Temporary = Vector3.new(Hit.Position.X, Top + 1, Hit.Position.Z) - XDir * 2;
-                end;
-            else
-                local Ahead = P1 + XDir * math.min(1, XDis);
-                local Under = workspace:Raycast(Ahead + Vector3.yAxis * 10, -Vector3.yAxis * 100, Params);
-
-                if Under then
-                    local Above = 2;
-                    if Data.Floor and P1.Y > Data.Floor then
-                        Above += math.max(0, Data.Floor - Under.Position.Y);
-                    end;
-                    HRP.CFrame = CFrame.new(P1.X, Under.Position.Y + Above, P1.Z);
-                end;
-            end;
+        if XDis <= math.max(StepX, 1) and YDis <= math.max(StepY, 1) then
+            HRP.CFrame = CF;
+            if Data.Extra then Data.Extra(true); end;
+            if not Data.Continue then Active:Cancel(); end;
+            return;
         end;
-
-        P1 = HRP.Position;
-        P2 = Storage.Temporary or Target;
-        Diff = P2 - P1;
-
-        XDiff = Vector3.new(Diff.X, 0, Diff.Z);
-        XDis, YDis = XDiff.Magnitude, math.abs(Diff.Y);
-        XDir = XDis > 0 and XDiff.Unit or Vector3.zero;
 
         local Translation = XDir * math.min(StepX, XDis);
 
@@ -438,6 +431,8 @@ Setup.Tween = function(self)
             end;
 
             Active:ChangeSpeed(Data.Speed);
+            if Active.Data.Position ~= Data.Position or Active.Data.Surf ~= Data.Surf then Active.Lift = nil; end;
+            Active.Data.Surf, Active.Data.Floor = Data.Surf, Data.Floor;
             Active.Data.Position = Data.Position;
             Active.Data.Continue = Data.Continue;
 
@@ -445,8 +440,6 @@ Setup.Tween = function(self)
             if Data.Extra then Data.Extra(Result); end;
             return Result;
         end;
-
-        Storage.Temporary = nil;
 
         local Tween = {Data = Data};
 
