@@ -842,10 +842,10 @@ local Controls = {
         local SetColor = Library:ApplyHover(Theme, Background);
         Background.Activated:Connect(BooleanControl(nself, function(Value)
             SetColor((Value and Theme.Accent) or Theme.Button);
-            Library:Tween(Circle, .3, {
-                BackgroundColor3 = (Value and Theme.OnAccent) or Theme.Muted,
-                Position = UDim2.fromOffset((Value and 19) or 3, 3),
-            }, Enum.EasingStyle.Back);
+            Library:Tween(Circle, .3, { Position = UDim2.fromOffset((Value and 19) or 3, 3) }, Enum.EasingStyle.Back);
+
+            -- Not with Back: it overshoots, and a color pushed below 0 flashes bright
+            Library:Tween(Circle, .3, { BackgroundColor3 = (Value and Theme.OnAccent) or Theme.Muted });
         end));
 
         return Background;
@@ -2507,9 +2507,12 @@ function Library.new(WINFO)
     nWindow.Reopen = Reopen;
     nWindow:SetOpen(true);
 
-    Maid:GiveTask(InputService:Bind((WINFO.ToggleKey or Enum.KeyCode.RightShift).Name, function()
-        nWindow:SetOpen();
-    end));
+    -- No key by default, the button at the top reopens the menu
+    if WINFO.ToggleKey then
+        Maid:GiveTask(InputService:Bind(WINFO.ToggleKey.Name, function()
+            nWindow:SetOpen();
+        end));
+    end;
 
     return nWindow;
 end;
